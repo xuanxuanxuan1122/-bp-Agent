@@ -9,7 +9,7 @@ load_dotenv()
 
 
 class Settings:
-    app_name = "行业分析专家 Agent 后端"
+    app_name = "别有锋魏 AI 分身后端"
     database_url: str = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_DSN") or "sqlite:///./data/app.db"
     postgres_dsn: str | None = os.getenv("POSTGRES_DSN")
     langgraph_checkpoint_dsn: str | None = os.getenv("LANGGRAPH_CHECKPOINT_DSN") or os.getenv("POSTGRES_DSN")
@@ -23,8 +23,13 @@ class Settings:
     max_upload_mb: int = int(os.getenv("MAX_UPLOAD_MB", "50"))
     deepseek_api_key: str | None = os.getenv("DEEPSEEK_API_KEY")
     deepseek_base_url: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    deepseek_anthropic_base_url: str = os.getenv("DEEPSEEK_ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     deepseek_model: str = os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
+    deepseek_search_model: str = os.getenv("DEEPSEEK_SEARCH_MODEL", os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"))
+    deepseek_web_search_enabled: bool = os.getenv("DEEPSEEK_WEB_SEARCH_ENABLED", "true").lower() == "true"
+    deepseek_web_search_max_uses: int = int(os.getenv("DEEPSEEK_WEB_SEARCH_MAX_USES", "3"))
     deepseek_timeout_seconds: float = float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", "75"))
+    weifeng_expert_execution_mode: str = os.getenv("WEIFENG_EXPERT_EXECUTION_MODE", "auto").lower()
     prompt_dir: Path = Path(__file__).resolve().parents[1] / "prompts"
 
 

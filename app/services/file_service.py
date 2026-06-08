@@ -23,6 +23,10 @@ class FileService:
         extension = _extract_extension(upload.filename or "")
         if extension not in ALLOWED_EXTENSIONS:
             raise ValueError("Only PDF, PPTX, and DOCX files are supported in the MVP.")
+        if conversation_id:
+            conversation = db.get(Conversation, conversation_id)
+            if conversation is None or conversation.user_id != user_id:
+                raise ValueError("Conversation not found.")
 
         settings = get_settings()
         file_id = str(uuid4())
@@ -41,10 +45,8 @@ class FileService:
         )
         db.add(file_asset)
         if conversation_id:
-            conversation = db.get(Conversation, conversation_id)
-            if conversation and conversation.user_id == user_id:
-                conversation.current_file_id = file_id
-                conversation.status = "bp_uploaded"
+            conversation.current_file_id = file_id
+            conversation.status = "bp_uploaded"
         db.commit()
         db.refresh(file_asset)
         return file_asset

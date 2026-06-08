@@ -167,10 +167,125 @@ class LLMGateway:
                 error=error,
             )
 
+    def search_web_summary(
+        self,
+        query: str,
+        *,
+        db: Session | None = None,
+        user_id: str | None = None,
+        conversation_id: str | None = None,
+        prompt_version: str | None = "v1",
+    ) -> dict[str, Any]:
+        if not self.settings.deepseek_web_search_enabled:
+            return {
+                "used": False,
+                "provider": "deepseek_web_search",
+                "query": query,
+                "summary": "",
+                "reason": "DeepSeek web search is disabled.",
+            }
+
+        payload = {
+            "model": self.settings.deepseek_search_model,
+            "max_tokens": 1200,
+            "system": (
+                "你是行业分析 Agent 的公开资料检索助手。请在需要时使用 web_search，"
+                "只总结和用户问题直接相关的公开信息。不要做投资结论。"
+                "输出中文，包含：公开资料要点、可引用来源线索、仍需验证的信息。"
+            ),
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                f"请联网搜索并总结这个问题的公开资料证据：{query}\n"
+                                "要求：最多保留 3-5 条高价值证据，优先政策、官方资料、公司官网、主流媒体或行业报告。"
+                            ),
+                        }
+                    ],
+                }
+            ],
+            "tools": [
+                {
+                    "type": "web_search_20250305",
+                    "name": "web_search",
+                    "max_uses": self.settings.deepseek_web_search_max_uses,
+                }
+            ],
+            "tool_choice": {"type": "auto"},
+        }
+        started = perf_counter()
+        status = "success"
+        error = None
+        try:
+            with get_tracer().generation(
+                "llm:deepseek_web_search",
+                input_data={"query": query, "payload": payload},
+                metadata={"task_type": "deepseek_web_search", "conversation_id": conversation_id, "user_id": user_id},
+                model=self.settings.deepseek_search_model,
+            ) as generation:
+                response = self._client().create_anthropic_message(**payload)
+                summary = self._extract_anthropic_text(response)
+                generation.update(output=summary)
+                return {
+                    "used": bool(summary.strip()),
+                    "provider": "deepseek_web_search",
+                    "query": query,
+                    "summary": summary.strip(),
+                    "raw_content_types": [
+                        block.get("type")
+                        for block in response.get("content", [])
+                        if isinstance(block, dict) and block.get("type")
+                    ],
+                }
+        except Exception as exc:
+            status = "failed"
+            error = str(exc)
+            raise
+        finally:
+            latency_ms = int((perf_counter() - started) * 1000)
+            self._record_call(
+                db=db,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                task_type="deepseek_web_search",
+                prompt_version=prompt_version,
+                input_tokens=None,
+                output_tokens=None,
+                latency_ms=latency_ms,
+                status=status,
+                error=error,
+            )
+
     def _client(self) -> DeepSeekClient:
         if self.client is None:
             self.client = DeepSeekClient()
         return self.client
+
+    @staticmethod
+    def _extract_anthropic_text(response: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for block in response.get("content", []):
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text" and block.get("text"):
+                parts.append(str(block["text"]))
+            elif block.get("type") == "web_search_tool_result":
+                content = block.get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+                elif isinstance(content, list):
+                    for item in content:
+                        if isinstance(item, dict):
+                            title = item.get("title") or ""
+                            url = item.get("url") or ""
+                            text = item.get("text") or item.get("content") or ""
+                            line = " ".join(part for part in [title, url, text] if part)
+                            if line:
+                                parts.append(line)
+        return "\n".join(parts)
 
     def _build_payload(
         self,
@@ -197,16 +312,20 @@ class LLMGateway:
     def _task_reasoning_config(task_type: str) -> tuple[dict[str, str], str | None]:
         no_thinking_tasks = {
             "intent_router",
+            "chat_router",
+            "normal_chat",
             "qa_checker",
             "industry_question_analyzer",
+            "industry_answer_strategy",
             "industry_qa_guard",
         }
         high_reasoning_tasks = {
-            "industry_judge",
-            "industry_analysis_planner",
-            "industry_opportunity_agent",
-            "industry_risk_agent",
             "industry_answer_writer",
+            "industry_dynamic_answer_writer",
+            "industry_customer_agent",
+            "industry_business_model_agent",
+            "industry_risk_agent",
+            "industry_investor_synthesis",
             "bp_analyzer",
             "bp_follow_up",
             "project_extractor",

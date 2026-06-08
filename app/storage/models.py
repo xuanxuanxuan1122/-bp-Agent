@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.storage.database import Base
@@ -34,6 +34,7 @@ class Conversation(Base, TimestampMixin):
 
 class Message(Base):
     __tablename__ = "messages"
+    __table_args__ = (Index("ix_messages_user_conversation", "user_id", "conversation_id"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_str)
     conversation_id: Mapped[str] = mapped_column(String, ForeignKey("conversations.id"), nullable=False, index=True)
@@ -47,6 +48,7 @@ class Message(Base):
 
 class ConversationSummary(Base, TimestampMixin):
     __tablename__ = "conversation_summaries"
+    __table_args__ = (Index("ix_conversation_summaries_user_conversation", "user_id", "conversation_id"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_str)
     conversation_id: Mapped[str] = mapped_column(String, ForeignKey("conversations.id"), nullable=False, index=True)
@@ -55,6 +57,39 @@ class ConversationSummary(Base, TimestampMixin):
     covered_message_id: Mapped[str | None] = mapped_column(String, ForeignKey("messages.id"), nullable=True)
     covered_message_count: Mapped[int] = mapped_column(Integer, default=0)
     meta: Mapped[dict | None] = mapped_column("metadata", JSON, nullable=True)
+
+
+class ConversationContext(Base, TimestampMixin):
+    __tablename__ = "conversation_contexts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "conversation_id", name="uq_conversation_context_user_conversation"),
+        Index("ix_conversation_contexts_user_conversation", "user_id", "conversation_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_str)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    conversation_id: Mapped[str] = mapped_column(String, ForeignKey("conversations.id"), nullable=False, index=True)
+    active_subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    user_goal: Mapped[str | None] = mapped_column(Text, nullable=True)
+    current_task_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    current_route: Mapped[str | None] = mapped_column(String, nullable=True)
+    confirmed_facts: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
+    assumptions: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
+    pending_questions: Mapped[list | None] = mapped_column(JSON, default=list, nullable=True)
+    context_json: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
+
+
+class UserProfile(Base, TimestampMixin):
+    __tablename__ = "user_profiles"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_str)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    role: Mapped[str | None] = mapped_column(String, nullable=True)
+    company_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    default_industry: Mapped[str | None] = mapped_column(String, nullable=True)
+    preferences_json: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
+    memory_json: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
 
 
 class FileAsset(Base, TimestampMixin):

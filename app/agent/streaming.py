@@ -10,6 +10,7 @@ from uuid import uuid4
 
 class StreamEventType(str, Enum):
     AGENT_START = "agent_start"
+    AGENT_THINKING = "agent_thinking"
     CONTEXT_LOADED = "context_loaded"
     LLM_CHUNK = "llm_chunk"
     MESSAGE_SAVED = "message_saved"

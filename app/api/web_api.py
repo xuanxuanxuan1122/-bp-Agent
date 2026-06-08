@@ -1,13 +1,25 @@
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 
 router = APIRouter(tags=["web"])
 
 
 @router.get("/", response_class=HTMLResponse)
-def web_home() -> str:
-    return HTML_PAGE
+def web_home() -> HTMLResponse:
+    return HTMLResponse(
+        HTML_PAGE,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/web-app.js")
+def web_app_js() -> Response:
+    return Response(
+        WEB_APP_SCRIPT,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 HTML_PAGE = """
@@ -16,7 +28,7 @@ HTML_PAGE = """
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>行业分析专家 Agent</title>
+  <title>别有锋魏 AI 分身</title>
   <style>
     :root {
       color-scheme: light;
@@ -220,6 +232,38 @@ HTML_PAGE = """
       align-self: flex-start;
     }
 
+    .message.assistant.thinking {
+      border-style: dashed;
+      background: #fbfcfe;
+      box-shadow: none;
+    }
+
+    .stream-status,
+    .thinking-line {
+      display: block;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .thinking-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .thinking-dots::after {
+      content: "";
+      animation: thinkingDots 1.2s steps(4, end) infinite;
+    }
+
+    @keyframes thinkingDots {
+      0% { content: ""; }
+      25% { content: "."; }
+      50% { content: ".."; }
+      75%, 100% { content: "..."; }
+    }
+
     .role {
       display: block;
       color: var(--muted);
@@ -238,6 +282,68 @@ HTML_PAGE = """
       display: flex;
       flex-direction: column;
       gap: 8px;
+    }
+
+    .user-presets {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .user-presets button {
+      min-height: 36px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+
+    .user-presets button.active {
+      background: #dff3ee;
+      border-color: #8cc9ba;
+      color: #125c4b;
+    }
+
+    .conversation-list {
+      max-height: 220px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 2px;
+    }
+
+    .conversation-item {
+      width: 100%;
+      text-align: left;
+      background: #fbfcfe;
+      color: var(--text);
+      border: 1px solid var(--line);
+      box-shadow: none;
+      min-height: auto;
+      padding: 10px;
+    }
+
+    .conversation-item:hover {
+      background: #eef5f8;
+    }
+
+    .conversation-item.active {
+      border-color: #77bdd0;
+      background: #e8f4f7;
+    }
+
+    .conversation-title {
+      display: block;
+      font-weight: 680;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .conversation-meta {
+      display: block;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
     }
 
     .quick button {
@@ -268,18 +374,40 @@ HTML_PAGE = """
     <aside>
       <section class="stack">
         <div>
-          <h1>行业分析专家 Agent</h1>
-          <p>用对话快速判断行业、赛道和创业方向，输出机会、风险和验证建议。</p>
+          <h1>别有锋魏 AI 分身</h1>
+          <p>我是别有锋魏主理人、专业投资人魏锋的 AI 分身。你有什么行业、创业、商业模式或项目判断问题，都可以直接问我。</p>
         </div>
         <div>
-          <label for="userId">用户 ID</label>
-          <input id="userId" value="web_user" />
+          <label>测试用户</label>
+          <div class="user-presets">
+            <button type="button" class="secondary userPreset active" data-user-id="test_user_a">用户 A</button>
+            <button type="button" class="secondary userPreset" data-user-id="test_user_b">用户 B</button>
+            <button type="button" class="secondary userPreset" data-user-id="test_user_c">用户 C</button>
+          </div>
+        </div>
+        <div>
+          <label for="userId">当前用户 ID</label>
+          <input id="userId" value="test_user_a" />
         </div>
         <div class="row">
-          <button id="createBtn">新建临时会话</button>
-          <button id="closeBtn" class="danger" disabled>关闭清理</button>
+          <button type="button" id="createBtn">新建对话</button>
+          <button type="button" id="createTempBtn" class="secondary">新建临时会话</button>
         </div>
-        <div id="sessionStatus" class="status">还没有会话，请先新建临时会话。</div>
+        <div class="row">
+          <button type="button" id="loadBtn" class="secondary">刷新会话</button>
+          <button type="button" id="closeBtn" class="danger" disabled>关闭清理</button>
+        </div>
+        <div id="sessionStatus" class="status">还没有会话，请先新建对话。</div>
+      </section>
+
+      <section class="stack">
+        <div>
+          <h2>当前用户的会话</h2>
+          <p class="small">切换测试用户后，会只加载该用户自己的会话。</p>
+        </div>
+        <div id="conversationList" class="conversation-list">
+          <div class="status">暂无会话</div>
+        </div>
       </section>
 
       <section class="stack">
@@ -303,34 +431,78 @@ HTML_PAGE = """
 
     <main>
       <header>
-        <h1>对话测试</h1>
-        <p>当前页面调用 <code>/api/conversations/{id}/messages</code>，会真实请求 DeepSeek。</p>
+        <h1>和魏锋 AI 分身对话</h1>
+        <p>普通问题我会简短回应；涉及行业、赛道、创业方向和商业模式时，我会用更完整的商业判断框架拆机会、风险和下一步验证。</p>
       </header>
 
       <section id="messages" class="messages">
-        <div class="empty">创建临时会话后开始提问。建议先问一个行业方向，再继续追问风险、切入点或验证问题。</div>
+        <div class="message assistant">
+          <span class="role">魏锋 AI 分身</span>你好，我是魏锋的 AI 分身。
+
+你可以把我当成一个陪你拆行业、看项目、想商业模式的投资人和创业者的双重视角助手。一个赛道值不值得看，一个创业方向要不要继续，一个项目最大的风险在哪里，都可以直接问我。
+
+我不会只看概念热不热。通常我会先帮你把几个底层问题问清楚：真正的客户是谁，谁付费，为什么现在愿意付费；这门生意能不能从 Time for Money 走向 Asset for Money；团队有没有踩到合适的 GTM 节点；这个机会来自结构性变化，还是短期情绪和资本噪音。
+
+你可以这样问：
+“AI 创业辅导这个方向值得做吗？”
+“低空经济普通创业者还有机会吗？”
+“这个项目最大风险是什么？”
+“如果我是技术团队，应该从哪个切入点开始？”
+
+我会尽量给你一个直接、克制、可执行的判断；不讨好、不编造，也不把不确定的事情说成确定。
+        </div>
       </section>
 
       <section class="composer">
         <div class="stack">
-          <textarea id="input" placeholder="输入你的行业、赛道或创业方向问题..."></textarea>
+          <textarea id="input" placeholder="输入你的问题，例如：AI 创业辅导这个方向值得做吗？"></textarea>
           <div class="row">
-            <button id="sendBtn" disabled>发送</button>
-            <button id="clearBtn" class="secondary">清空页面消息</button>
+            <button type="button" id="sendBtn" disabled>发送</button>
+            <button type="button" id="clearBtn" class="secondary">清空页面消息</button>
           </div>
         </div>
       </section>
     </main>
   </div>
 
-  <script>
-    let conversationId = null;
+  <script src="/web-app.js?v=20260603-2" defer></script>
+</body>
+</html>
+"""
+
+
+WEB_APP_SCRIPT = r"""    let conversationId = null;
+    const STORAGE_USER_KEY = "industry_agent_test_user_id";
+    const STORAGE_CONVERSATION_PREFIX = "industry_agent_current_conversation_";
     const $ = (id) => document.getElementById(id);
     const messages = $("messages");
     const statusBox = $("sessionStatus");
+    const conversationList = $("conversationList");
+    const DEFAULT_THINKING_MESSAGE = "正在分析思考";
+    const STREAM_RENDER_INTERVAL_MS = 16;
+    const STREAM_RENDER_CHARS_PER_TICK = 3;
+    const OPENING_MESSAGE = [
+      "你好，我是魏锋的 AI 分身。",
+      "",
+      "你可以把我当成一个陪你拆行业、看项目、想商业模式的投资人和创业者的双重视角助手。一个赛道值不值得看，一个创业方向要不要继续，一个项目最大的风险在哪里，都可以直接问我。",
+      "",
+      "我不会只看概念热不热。通常我会先帮你把几个底层问题问清楚：真正的客户是谁，谁付费，为什么现在愿意付费；这门生意能不能从 Time for Money 走向 Asset for Money；团队有没有踩到合适的 GTM 节点；这个机会来自结构性变化，还是短期情绪和资本噪音。",
+      "",
+      "你可以这样问：",
+      "“AI 创业辅导这个方向值得做吗？”",
+      "“低空经济普通创业者还有机会吗？”",
+      "“这个项目最大风险是什么？”",
+      "“如果我是技术团队，应该从哪个切入点开始？”",
+      "",
+      "我会尽量给你一个直接、克制、可执行的判断；不讨好、不编造，也不把不确定的事情说成确定。"
+    ].join("\n");
 
     function userId() {
-      return $("userId").value.trim() || "web_user";
+      return $("userId").value.trim() || "test_user_a";
+    }
+
+    function conversationStorageKey() {
+      return STORAGE_CONVERSATION_PREFIX + userId();
     }
 
     function setStatus(text, ok = true) {
@@ -343,21 +515,78 @@ HTML_PAGE = """
       $("closeBtn").disabled = !conversationId;
     }
 
-    function appendMessage(role, text) {
-      const empty = messages.querySelector(".empty");
-      if (empty) empty.remove();
-      const item = document.createElement("div");
-      item.className = "message " + role;
-      item.innerHTML = `<span class="role">${role === "user" ? "你" : "智能体"}</span>${escapeHtml(text)}`;
-      messages.appendChild(item);
+    function roleLabel(role) {
+      return role === "user" ? "你" : "魏锋 AI 分身";
+    }
+
+    function renderMessageContent(item, role, text, options = {}) {
+      const status = options.status ? `<span class="stream-status">${escapeHtml(options.status)}</span>` : "";
+      item.innerHTML = `<span class="role">${roleLabel(role)}</span>${status}${escapeHtml(text)}`;
       messages.scrollTop = messages.scrollHeight;
     }
 
+    function wait(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function flushAssistantChunks(pending, state) {
+      if (state.flushing) return state.flushPromise;
+      state.flushing = true;
+      state.flushPromise = (async () => {
+        while (state.chunkQueue.length) {
+          const chunk = state.chunkQueue.shift() || "";
+          for (let index = 0; index < chunk.length; index += STREAM_RENDER_CHARS_PER_TICK) {
+            state.text += chunk.slice(index, index + STREAM_RENDER_CHARS_PER_TICK);
+            pending.classList.remove("thinking");
+            renderMessageContent(pending, "assistant", state.text);
+            await wait(STREAM_RENDER_INTERVAL_MS);
+          }
+        }
+        state.flushing = false;
+      })();
+      return state.flushPromise;
+    }
+
+    function enqueueAssistantChunk(pending, state, content) {
+      if (!content) return;
+      state.chunkQueue.push(content);
+      state.flushPromise = flushAssistantChunks(pending, state);
+    }
+
+    function setThinkingMessage(item, status = DEFAULT_THINKING_MESSAGE) {
+      item.classList.add("thinking");
+      item.innerHTML = `<span class="role">${roleLabel("assistant")}</span><span class="thinking-line">${escapeHtml(status)}<span class="thinking-dots"></span></span>`;
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function appendMessage(role, text, options = {}) {
+      const empty = messages.querySelector(".empty");
+      if (empty) empty.remove();
+      const item = document.createElement("div");
+      item.className = "message " + role + (options.className ? " " + options.className : "");
+      renderMessageContent(item, role, text, options);
+      messages.appendChild(item);
+      messages.scrollTop = messages.scrollHeight;
+      return item;
+    }
+
+    function renderOpeningMessage(note = "") {
+      messages.innerHTML = "";
+      appendMessage("assistant", note ? `${OPENING_MESSAGE}\n\n${note}` : OPENING_MESSAGE);
+    }
+
     function escapeHtml(text) {
-      return text
+      return String(text || "")
         .replaceAll("&", "&amp;")
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;");
+    }
+
+    function formatDate(value) {
+      if (!value) return "";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return date.toLocaleString("zh-CN", { hour12: false });
     }
 
     async function api(path, options = {}) {
@@ -376,60 +605,318 @@ HTML_PAGE = """
       return data;
     }
 
-    $("createBtn").addEventListener("click", async () => {
+    function parseSsePacket(packet) {
+      const lines = packet.replaceAll("\r", "").split("\n");
+      const dataLines = lines
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart());
+      if (!dataLines.length) return null;
       try {
-        setStatus("正在创建临时会话...");
+        return JSON.parse(dataLines.join("\n"));
+      } catch {
+        return null;
+      }
+    }
+
+    function handleStreamEvent(payload, pending, state) {
+      const type = payload.type;
+      const data = payload.data || {};
+      if (type === "agent_start" || type === "agent_thinking" || type === "context_loaded") {
+        if (!state.text) {
+          setThinkingMessage(pending, data.message || DEFAULT_THINKING_MESSAGE);
+        }
+        return;
+      }
+      if (type === "llm_chunk") {
+        enqueueAssistantChunk(pending, state, data.content || "");
+        return;
+      }
+      if (type === "message_saved") {
+        state.saved = true;
+        return;
+      }
+      if (type === "agent_finish") {
+        state.finished = true;
+        return;
+      }
+      if (type === "error") {
+        throw new Error(data.message || "流式响应失败");
+      }
+    }
+
+    async function readStreamingResponse(response, pending) {
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || `请求失败：${response.status}`);
+      }
+      if (!response.body) {
+        throw new Error("当前浏览器不支持流式响应");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      const state = {
+        text: "",
+        chunkQueue: [],
+        flushing: false,
+        flushPromise: null,
+        saved: false,
+        finished: false
+      };
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const packets = buffer.split("\n\n");
+        buffer = packets.pop() || "";
+        packets.forEach((packet) => {
+          const payload = parseSsePacket(packet);
+          if (payload) handleStreamEvent(payload, pending, state);
+        });
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const payload = parseSsePacket(buffer);
+        if (payload) handleStreamEvent(payload, pending, state);
+      }
+      if (state.flushPromise) {
+        await state.flushPromise;
+      }
+      if (!state.text) {
+        throw new Error("流式响应为空");
+      }
+      return state.text;
+    }
+
+    async function sendStreamingMessage(text, pending) {
+      const response = await fetch(`/api/conversations/${conversationId}/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-User-Id": userId()
+        },
+        body: JSON.stringify({ content: text })
+      });
+      return readStreamingResponse(response, pending);
+    }
+
+    function setActivePreset() {
+      const current = userId();
+      document.querySelectorAll(".userPreset").forEach((button) => {
+        button.classList.toggle("active", button.dataset.userId === current);
+      });
+    }
+
+    function saveCurrentConversation() {
+      if (conversationId) {
+        localStorage.setItem(conversationStorageKey(), conversationId);
+      } else {
+        localStorage.removeItem(conversationStorageKey());
+      }
+    }
+
+    function renderConversationList(items) {
+      if (!items.length) {
+        conversationList.innerHTML = '<div class="status">这个测试用户还没有会话，点击“新建对话”开始。</div>';
+        return;
+      }
+      conversationList.innerHTML = "";
+      items.forEach((item) => {
+        const button = document.createElement("button");
+        button.className = "conversation-item" + (item.id === conversationId ? " active" : "");
+        button.dataset.conversationId = item.id;
+        const title = item.title || (item.is_temporary ? "临时会话" : "未命名会话");
+        const meta = `${item.status || "idle"} · ${formatDate(item.updated_at)}`;
+        button.innerHTML = `
+          <span class="conversation-title">${escapeHtml(title)}</span>
+          <span class="conversation-meta">${escapeHtml(meta)}</span>
+        `;
+        button.addEventListener("click", () => selectConversation(item.id, title));
+        conversationList.appendChild(button);
+      });
+    }
+
+    async function loadConversations({ restore = true } = {}) {
+      const items = await api("/api/conversations");
+      if (restore) {
+        const storedId = localStorage.getItem(conversationStorageKey());
+        const hasStored = items.some((item) => item.id === storedId);
+        if (storedId && hasStored) {
+          conversationId = storedId;
+        } else if (conversationId && !items.some((item) => item.id === conversationId)) {
+          conversationId = null;
+        }
+      }
+      renderConversationList(items);
+      updateButtons();
+      return items;
+    }
+
+    async function loadConversationMessages() {
+      if (!conversationId) return;
+      const rows = await api(`/api/conversations/${conversationId}/messages`);
+      messages.innerHTML = "";
+      if (!rows.length) {
+        renderOpeningMessage("这是一个新会话，可以从一个具体问题开始。");
+        return;
+      }
+      rows.forEach((row) => appendMessage(row.role === "assistant" ? "assistant" : "user", row.content || ""));
+    }
+
+    async function selectConversation(id, title = "会话") {
+      conversationId = id;
+      saveCurrentConversation();
+      renderConversationList(await api("/api/conversations"));
+      await loadConversationMessages();
+      setStatus(`<strong>已切换会话</strong><br>${escapeHtml(title)}<br>${conversationId}`);
+      updateButtons();
+    }
+
+    async function createConversation(temporary) {
+      try {
+        setStatus(temporary ? "正在创建临时会话..." : "正在创建新对话...");
         const data = await api("/api/conversations", {
           method: "POST",
-          body: JSON.stringify({ title: "Web 临时对话", temporary: true })
+          body: JSON.stringify({
+            title: `${temporary ? "Web 临时对话" : "Web 对话"} - ${userId()}`,
+            temporary
+          })
         });
         conversationId = data.id;
-        setStatus(`<strong>临时会话已创建</strong><br>${conversationId}`);
+        saveCurrentConversation();
+        renderOpeningMessage("新会话已创建，可以从一个具体问题开始。");
+        await loadConversations({ restore: false });
+        setStatus(`<strong>${temporary ? "临时会话" : "新对话"}已创建</strong><br>${conversationId}`);
         updateButtons();
       } catch (error) {
         setStatus(error.message, false);
       }
-    });
+    }
 
-    $("closeBtn").addEventListener("click", async () => {
+    async function refreshConversationList() {
+      try {
+        setStatus("正在刷新当前用户的会话...");
+        await loadConversations();
+        if (conversationId) {
+          await loadConversationMessages();
+          setStatus(`<strong>会话已刷新</strong><br>${conversationId}`);
+        } else {
+          renderOpeningMessage("当前测试用户还没有选中的会话。");
+          setStatus("已刷新。当前测试用户还没有选中的会话。");
+        }
+      } catch (error) {
+        setStatus(error.message, false);
+      }
+    }
+
+    async function closeCurrentConversation() {
       if (!conversationId) return;
       try {
         const id = conversationId;
         setStatus("正在关闭并清理临时会话...");
         const data = await api(`/api/conversations/${id}/close`, { method: "POST" });
         conversationId = null;
+        saveCurrentConversation();
+        await loadConversations({ restore: false });
+        renderOpeningMessage("当前会话已关闭。可以新建或选择其他会话。");
         setStatus(`<strong>已清理</strong><br>${JSON.stringify(data.deleted_counts)}`);
         updateButtons();
       } catch (error) {
         setStatus(error.message, false);
       }
-    });
+    }
 
-    $("sendBtn").addEventListener("click", async () => {
+    async function sendCurrentMessage() {
       const text = $("input").value.trim();
       if (!text || !conversationId) return;
       appendMessage("user", text);
       $("input").value = "";
       $("sendBtn").disabled = true;
+      const pending = appendMessage("assistant", "", { className: "thinking" });
+      setThinkingMessage(pending, DEFAULT_THINKING_MESSAGE);
       try {
-        appendMessage("assistant", "正在思考...");
-        const pending = messages.lastElementChild;
-        const data = await api(`/api/conversations/${conversationId}/messages`, {
-          method: "POST",
-          body: JSON.stringify({ content: text })
-        });
-        pending.innerHTML = `<span class="role">智能体</span>${escapeHtml(data.assistant_message.content || "")}`;
+        try {
+          await sendStreamingMessage(text, pending);
+        } catch (streamError) {
+          setThinkingMessage(pending, "流式连接不稳定，正在切换普通响应");
+          const data = await api(`/api/conversations/${conversationId}/chat`, {
+            method: "POST",
+            body: JSON.stringify({ content: text })
+          });
+          pending.classList.remove("thinking");
+          renderMessageContent(pending, "assistant", data.assistant_message.content || "");
+        }
         setStatus(`<strong>会话进行中</strong><br>${conversationId}`);
       } catch (error) {
-        appendMessage("assistant", "请求失败：" + error.message);
+        if (pending && pending.classList.contains("assistant")) {
+          pending.classList.remove("thinking");
+          renderMessageContent(pending, "assistant", "请求失败：" + error.message);
+        } else {
+          appendMessage("assistant", "请求失败：" + error.message);
+        }
         setStatus(error.message, false);
       } finally {
         updateButtons();
       }
+    }
+
+    function clearPageMessages() {
+      renderOpeningMessage("页面消息已清空，会话数据仍在后端。需要清理数据请点击“关闭清理”。");
+    }
+
+    async function switchPresetUser(nextUserId) {
+      $("userId").value = nextUserId || "test_user_a";
+      localStorage.setItem(STORAGE_USER_KEY, userId());
+      setActivePreset();
+      conversationId = localStorage.getItem(conversationStorageKey());
+      renderOpeningMessage("已切换测试用户。请选择已有会话，或点击“新建对话”。");
+      try {
+        await loadConversations();
+        if (conversationId) {
+          await loadConversationMessages();
+          setStatus(`<strong>已切换到 ${escapeHtml(userId())}</strong><br>${conversationId}`);
+        } else {
+          setStatus(`<strong>已切换到 ${escapeHtml(userId())}</strong><br>这个用户还没有选中的会话。`);
+        }
+      } catch (error) {
+        setStatus(error.message, false);
+      }
+    }
+
+
+    $("createBtn").addEventListener("click", () => createConversation(false));
+    $("createTempBtn").addEventListener("click", () => createConversation(true));
+    $("loadBtn").addEventListener("click", refreshConversationList);
+    $("closeBtn").addEventListener("click", closeCurrentConversation);
+    $("sendBtn").addEventListener("click", sendCurrentMessage);
+    $("clearBtn").addEventListener("click", clearPageMessages);
+    document.querySelectorAll(".userPreset").forEach((button) => {
+      button.addEventListener("click", () => switchPresetUser(button.dataset.userId));
     });
 
-    $("clearBtn").addEventListener("click", () => {
-      messages.innerHTML = '<div class="empty">页面消息已清空，会话数据仍在后端。需要清理数据请点击“关闭清理”。</div>';
+    window.createConversationFromButton = createConversation;
+    window.refreshConversationList = refreshConversationList;
+    window.closeCurrentConversation = closeCurrentConversation;
+    window.sendCurrentMessage = sendCurrentMessage;
+    window.clearPageMessages = clearPageMessages;
+    window.switchPresetUser = switchPresetUser;
+    window.__weifengPageReady = true;
+
+    $("userId").addEventListener("change", async () => {
+      localStorage.setItem(STORAGE_USER_KEY, userId());
+      setActivePreset();
+      conversationId = localStorage.getItem(conversationStorageKey());
+      renderOpeningMessage("用户 ID 已切换。请选择已有会话，或点击“新建对话”。");
+      try {
+        await loadConversations();
+        if (conversationId) await loadConversationMessages();
+        setStatus(`<strong>当前用户</strong><br>${escapeHtml(userId())}`);
+      } catch (error) {
+        setStatus(error.message, false);
+      }
     });
 
     document.querySelectorAll(".quickBtn").forEach((button) => {
@@ -441,12 +928,23 @@ HTML_PAGE = """
 
     $("input").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-        $("sendBtn").click();
+        sendCurrentMessage();
       }
     });
 
-    updateButtons();
-  </script>
-</body>
-</html>
+    const storedUserId = localStorage.getItem(STORAGE_USER_KEY);
+    if (storedUserId) $("userId").value = storedUserId;
+    conversationId = localStorage.getItem(conversationStorageKey());
+    setActivePreset();
+    loadConversations()
+      .then(() => {
+        if (conversationId) {
+          return loadConversationMessages().then(() => {
+            setStatus(`<strong>已恢复会话</strong><br>${conversationId}`);
+          });
+        }
+        setStatus("还没有会话，请先新建对话。");
+      })
+      .catch((error) => setStatus(error.message, false))
+      .finally(updateButtons);
 """

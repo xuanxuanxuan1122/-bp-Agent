@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from sqlalchemy.orm import Session
 
 from app.agent.graphs.conversation_graph import run_conversation_graph
@@ -5,6 +7,7 @@ from app.schemas.conversation_schema import MessageCreate
 from app.storage.models import (
     BPAnalysis,
     Conversation,
+    ConversationContext,
     ConversationSummary,
     FileAsset,
     IndustryJudgment,
@@ -25,15 +28,63 @@ class ConversationService:
     ) -> Conversation:
         conversation = Conversation(user_id=user_id, title=title, status="idle", is_temporary=is_temporary)
         db.add(conversation)
+        db.flush()
+        db.add(
+            ConversationContext(
+                user_id=user_id,
+                conversation_id=conversation.id,
+                confirmed_facts=[],
+                assumptions=[],
+                pending_questions=[],
+                context_json={},
+            )
+        )
         db.commit()
         db.refresh(conversation)
         return conversation
+
+    def list(self, db: Session, *, user_id: str) -> list[Conversation]:
+        return (
+            db.query(Conversation)
+            .filter(Conversation.user_id == user_id)
+            .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+            .all()
+        )
 
     def get(self, db: Session, *, conversation_id: str, user_id: str) -> Conversation:
         conversation = db.get(Conversation, conversation_id)
         if conversation is None or conversation.user_id != user_id:
             raise ValueError("Conversation not found.")
         return conversation
+
+    def list_messages(self, db: Session, *, conversation_id: str, user_id: str) -> list[Message]:
+        self.get(db, conversation_id=conversation_id, user_id=user_id)
+        return (
+            db.query(Message)
+            .filter(Message.conversation_id == conversation_id, Message.user_id == user_id)
+            .order_by(Message.created_at.asc())
+            .all()
+        )
+
+    def update(self, db: Session, *, conversation_id: str, user_id: str, title: str | None = None) -> Conversation:
+        conversation = self.get(db, conversation_id=conversation_id, user_id=user_id)
+        if title is not None:
+            conversation.title = title
+        db.commit()
+        db.refresh(conversation)
+        return conversation
+
+    def delete(self, db: Session, *, conversation_id: str, user_id: str) -> dict:
+        conversation = self.get(db, conversation_id=conversation_id, user_id=user_id)
+        deleted_counts = self._clear_conversation_data(db, conversation)
+        db.delete(conversation)
+        db.commit()
+        return {
+            "conversation_id": conversation_id,
+            "temporary": conversation.is_temporary,
+            "cleared": True,
+            "deleted_counts": deleted_counts,
+        }
 
     def handle_message(
         self,
@@ -52,7 +103,12 @@ class ConversationService:
         conversation = self.get(db, conversation_id=conversation_id, user_id=user_id)
         user_message = db.get(Message, graph_state.get("user_message_id"))
         assistant_message = db.get(Message, graph_state.get("assistant_message_id"))
-        if user_message is None or assistant_message is None:
+        if (
+            user_message is None
+            or assistant_message is None
+            or user_message.user_id != user_id
+            or assistant_message.user_id != user_id
+        ):
             raise ValueError("Graph did not save conversation messages.")
         db.refresh(conversation)
         return conversation, user_message, assistant_message, graph_state.get("result")
@@ -69,7 +125,7 @@ class ConversationService:
                 "deleted_counts": {},
             }
 
-        deleted_counts = self._clear_temporary_data(db, conversation)
+        deleted_counts = self._clear_conversation_data(db, conversation)
         db.delete(conversation)
         db.commit()
         return {
@@ -79,7 +135,7 @@ class ConversationService:
             "deleted_counts": deleted_counts,
         }
 
-    def _clear_temporary_data(self, db: Session, conversation: Conversation) -> dict[str, int]:
+    def _clear_conversation_data(self, db: Session, conversation: Conversation) -> dict[str, int]:
         project_ids = [
             project_id
             for (project_id,) in db.query(Project.id).filter(
@@ -111,6 +167,14 @@ class ConversationService:
             .filter(
                 ConversationSummary.conversation_id == conversation.id,
                 ConversationSummary.user_id == conversation.user_id,
+            )
+            .delete(synchronize_session=False)
+        )
+        deleted_counts["conversation_contexts"] = (
+            db.query(ConversationContext)
+            .filter(
+                ConversationContext.conversation_id == conversation.id,
+                ConversationContext.user_id == conversation.user_id,
             )
             .delete(synchronize_session=False)
         )

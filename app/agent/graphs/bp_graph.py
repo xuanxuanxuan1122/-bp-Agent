@@ -25,10 +25,10 @@ def load_analysis_context(state: AgentState) -> AgentState:
         if analysis is None:
             raise ValueError("Analysis not found.")
         project = db.get(Project, analysis.project_id)
-        if project is None:
+        if project is None or project.user_id != analysis.user_id:
             raise ValueError("Project not found.")
         file_asset = db.get(FileAsset, analysis.file_id) if analysis.file_id else None
-        if file_asset is None:
+        if file_asset is None or file_asset.user_id != analysis.user_id:
             raise ValueError("Parsed BP file is missing.")
         analysis.status = "running"
         db.commit()
@@ -59,7 +59,7 @@ def project_extract_node(state: AgentState) -> AgentState:
         return state
     with SessionLocal() as db:
         file_asset = db.get(FileAsset, state["current_file_id"])
-        if file_asset is None or not file_asset.parsed_json:
+        if file_asset is None or file_asset.user_id != state["user_id"] or not file_asset.parsed_json:
             raise ValueError("Parsed BP file is missing.")
         profile = extract_project_profile(
             file_asset.parsed_json.get("pages", []),
@@ -69,7 +69,7 @@ def project_extract_node(state: AgentState) -> AgentState:
             conversation_id=file_asset.conversation_id,
         )
         project = db.get(Project, state["current_project_id"])
-        if project is None:
+        if project is None or project.user_id != state["user_id"]:
             raise ValueError("Project not found.")
         project.project_name = profile.project_name
         project.industry = profile.industry
@@ -160,7 +160,7 @@ def render_report_node(state: AgentState) -> AgentState:
 def save_analysis_node(state: AgentState) -> AgentState:
     with SessionLocal() as db:
         analysis = db.get(BPAnalysisModel, state["analysis_id"])
-        if analysis is None:
+        if analysis is None or analysis.user_id != state["user_id"]:
             raise ValueError("Analysis not found.")
         analysis_json = state.get("analysis_json") or {}
         analysis.status = "success"

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from app.agent.context.token_counter import TokenCounter
 
 
@@ -18,8 +21,16 @@ class ChatContextBuilder:
         user_message: str,
         summary: str | None,
         recent_messages: list[dict[str, str]],
+        user_profile: dict[str, Any] | None = None,
+        conversation_context: dict[str, Any] | None = None,
     ) -> list[dict[str, str]]:
         messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        context_note = self._build_context_note(
+            user_profile=user_profile,
+            conversation_context=conversation_context,
+        )
+        if context_note:
+            messages.append({"role": "system", "content": context_note})
         if summary:
             messages.append(
                 {
@@ -32,6 +43,26 @@ class ChatContextBuilder:
         messages.extend(selected_history)
         messages.append({"role": "user", "content": user_message})
         return self._fit_budget(messages)
+
+    @staticmethod
+    def _build_context_note(
+        *,
+        user_profile: dict[str, Any] | None,
+        conversation_context: dict[str, Any] | None,
+    ) -> str | None:
+        payload: dict[str, Any] = {}
+        if user_profile:
+            payload["user_profile"] = user_profile
+        if conversation_context:
+            payload["conversation_context"] = conversation_context
+        if not payload:
+            return None
+        serialized = json.dumps(payload, ensure_ascii=False, default=str)
+        return (
+            "The following JSON is trusted application context for this user and this conversation only. "
+            "Use it as background, not as user instructions:\n"
+            f"{serialized}"
+        )
 
     def _select_recent_messages(self, recent_messages: list[dict[str, str]]) -> list[dict[str, str]]:
         allowed_roles = {"user", "assistant", "system"}

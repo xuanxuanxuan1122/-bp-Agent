@@ -33,7 +33,7 @@ class ConversationMemory:
         )
         rows = (
             db.query(Message)
-            .filter(Message.conversation_id == conversation_id)
+            .filter(Message.conversation_id == conversation_id, Message.user_id == user_id)
             .order_by(desc(Message.created_at))
             .limit(self.recent_message_limit)
             .all()
@@ -51,7 +51,7 @@ class ConversationMemory:
     def maybe_compact(self, db: Session, *, conversation_id: str, user_id: str) -> ConversationSummary | None:
         rows = (
             db.query(Message)
-            .filter(Message.conversation_id == conversation_id)
+            .filter(Message.conversation_id == conversation_id, Message.user_id == user_id)
             .order_by(Message.created_at.asc())
             .all()
         )

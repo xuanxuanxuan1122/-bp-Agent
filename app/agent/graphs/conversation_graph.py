@@ -8,14 +8,19 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import desc
 
 from app.agent.checkpoint import get_langgraph_checkpointer
+from app.agent.context import ChatContextBuilder, ConversationMemory
 from app.agent.skills.bp_follow_up import answer_bp_follow_up
 from app.agent.skills.intent_router import heuristic_intent, route_intent
 from app.agent.state import AgentState
 from app.agent.tools import ProjectContextTools
+from app.agent.prompt_loader import load_prompt
+from app.llm.llm_gateway import LLMGateway
 from app.observability import get_tracer
+from app.services.conversation_context_service import ConversationContextService
 from app.services.industry_judgment_service import IndustryJudgmentService
+from app.services.user_profile_service import UserProfileService
 from app.storage.database import SessionLocal
-from app.storage.models import BPAnalysis, Conversation, FileAsset, Message, Project
+from app.storage.models import BPAnalysis, Conversation, ConversationContext, FileAsset, Message, Project, UserProfile
 
 
 UPLOAD_HINT = (
@@ -27,17 +32,13 @@ MISSING_PROJECT_MESSAGE = (
     "\u8bf7\u5148\u4e0a\u4f20\u5e76\u5206\u6790\u4e00\u4efd BP\u3002"
 )
 CAPABILITY_HINT = (
-    "\u6211\u662f\u4e00\u4e2a\u8f7b\u91cf\u884c\u4e1a\u5206\u6790\u4e13\u5bb6\u3002"
-    "\u4f60\u53ef\u4ee5\u76f4\u63a5\u95ee\u6211\u67d0\u4e2a\u884c\u4e1a\u3001\u8d5b\u9053\u6216\u521b\u4e1a\u65b9\u5411\u662f\u5426\u503c\u5f97\u770b\uff0c"
-    "\u6211\u4f1a\u7ed9\u51fa\u673a\u4f1a\u3001\u98ce\u9669\u3001\u9002\u5408\u56e2\u961f\u548c\u4e0b\u4e00\u6b65\u9a8c\u8bc1\u5efa\u8bae\u3002"
+    "我是别有锋魏主理人、专业投资人魏锋的 AI 分身。"
+    "你可以直接问我某个行业、赛道、创业方向、商业模式或项目是否值得看，"
+    "我会用谁付费、为什么付费、GTM 时机、Asset for Money、风险反证和下一步验证来帮你拆。"
 )
 BOUNDARY_HINT = (
-    "\u8fd9\u4e2a\u95ee\u9898\u4e0d\u50cf\u662f\u884c\u4e1a\u5206\u6790\u6216\u8d5b\u9053\u5224\u65ad\u95ee\u9898\uff0c"
-    "\u6211\u5c31\u4e0d\u542f\u52a8\u4e13\u5bb6\u5206\u6790\u6d41\u7a0b\u4e86\u3002\n\n"
-    "\u4f60\u53ef\u4ee5\u8fd9\u6837\u95ee\u6211\uff1a\n"
-    "1. AI \u521b\u4e1a\u8f85\u5bfc\u8fd9\u4e2a\u65b9\u5411\u503c\u5f97\u505a\u5417\uff1f\n"
-    "2. \u94f6\u53d1\u7ecf\u6d4e\u91cc\u505a\u966a\u8bca\u670d\u52a1\u600e\u4e48\u6837\uff1f\n"
-    "3. \u4f01\u4e1a AI \u57f9\u8bad\u8fd9\u4e2a\u8d5b\u9053\u8fd8\u6709\u673a\u4f1a\u5417\uff1f"
+    "我是别有锋魏的 AI 分身，可以先和你做简单对话；"
+    "更擅长的是行业、赛道、创业方向、商业模式、竞争风险、切入点和验证问题。"
 )
 PUNCTUATION = " \uff0c,\u3002\uff1f?\uff01!"
 SUBJECT_PREFIXES = [
@@ -58,12 +59,38 @@ SUBJECT_PATTERNS = [
 ]
 
 
+def _profile_payload(profile: UserProfile) -> dict:
+    return {
+        "display_name": profile.display_name,
+        "role": profile.role,
+        "company_name": profile.company_name,
+        "default_industry": profile.default_industry,
+        "preferences": profile.preferences_json or {},
+        "memory": profile.memory_json or {},
+    }
+
+
+def _conversation_context_payload(context: ConversationContext) -> dict:
+    return {
+        "active_subject": context.active_subject,
+        "user_goal": context.user_goal,
+        "current_task_type": context.current_task_type,
+        "current_route": context.current_route,
+        "confirmed_facts": context.confirmed_facts or [],
+        "assumptions": context.assumptions or [],
+        "pending_questions": context.pending_questions or [],
+        "context": context.context_json or {},
+    }
+
+
 def load_context(state: AgentState) -> AgentState:
     with SessionLocal() as db:
         conversation = db.get(Conversation, state["conversation_id"])
         if conversation is None or conversation.user_id != state["user_id"]:
             raise ValueError("Conversation not found.")
         project = db.get(Project, conversation.current_project_id) if conversation.current_project_id else None
+        if project and project.user_id != state["user_id"]:
+            project = None
         latest_analysis = None
         parsed_pages: list[dict] = []
         if project:
@@ -75,7 +102,16 @@ def load_context(state: AgentState) -> AgentState:
             )
             latest_analysis = latest.analysis_json if latest else None
             file_asset = db.get(FileAsset, project.source_file_id) if project.source_file_id else None
+            if file_asset and file_asset.user_id != state["user_id"]:
+                file_asset = None
             parsed_pages = file_asset.parsed_json.get("pages", []) if file_asset and file_asset.parsed_json else []
+        user_profile = UserProfileService().get_or_create(db, user_id=state["user_id"])
+        conversation_context = ConversationContextService().get_or_create(
+            db,
+            user_id=state["user_id"],
+            conversation_id=conversation.id,
+        )
+        db.commit()
         return {
             **state,
             "current_project_id": conversation.current_project_id,
@@ -83,6 +119,8 @@ def load_context(state: AgentState) -> AgentState:
             "project_profile": project.profile if project else None,
             "latest_analysis": latest_analysis,
             "parsed_pages": parsed_pages,
+            "user_profile": _profile_payload(user_profile),
+            "conversation_context": _conversation_context_payload(conversation_context),
             "errors": state.get("errors", []),
         }
 
@@ -163,12 +201,36 @@ def bp_follow_up_node(state: AgentState) -> AgentState:
 
 def normal_chat_node(state: AgentState) -> AgentState:
     intent = state.get("intent") or {}
-    content = BOUNDARY_HINT if intent.get("is_industry_analysis") is False else CAPABILITY_HINT
+    try:
+        with SessionLocal() as db:
+            context = ConversationMemory().load_context(
+                db,
+                conversation_id=state["conversation_id"],
+                user_id=state["user_id"],
+            )
+            messages = ChatContextBuilder(max_history_messages=12).build_messages(
+                system_prompt=load_prompt("chat_agent"),
+                user_message=state["user_message"],
+                summary=context.summary,
+                recent_messages=context.recent_messages,
+                user_profile=state.get("user_profile"),
+                conversation_context=state.get("conversation_context"),
+            )
+            content = LLMGateway().call_text(
+                messages,
+                "normal_chat",
+                db=db,
+                user_id=state["user_id"],
+                conversation_id=state["conversation_id"],
+            )
+    except Exception as exc:
+        state.setdefault("errors", []).append(f"normal_chat_fallback: {exc}")
+        content = BOUNDARY_HINT
     return {
         **state,
         "assistant_content": content,
         "result": {
-            "type": "boundary_hint",
+            "type": "normal_chat",
             "boundary_reason": intent.get("boundary_reason"),
             "intent": intent.get("intent"),
         },
@@ -195,6 +257,7 @@ def save_messages_node(state: AgentState) -> AgentState:
             meta={"intent": state.get("intent"), "result": state.get("result"), "errors": state.get("errors", [])},
         )
         db.add(assistant_message)
+        _update_conversation_context_from_state(db, state)
         db.commit()
         db.refresh(user_message)
         db.refresh(assistant_message)
@@ -203,6 +266,46 @@ def save_messages_node(state: AgentState) -> AgentState:
             "user_message_id": user_message.id,
             "assistant_message_id": assistant_message.id,
         }
+
+
+def _update_conversation_context_from_state(db, state: AgentState) -> None:
+    intent = state.get("intent") or {}
+    result = state.get("result") or {}
+    judgment = result.get("judgment") or {}
+    active_subject = (
+        intent.get("extracted_subject")
+        or state.get("target_subject")
+        or judgment.get("industry")
+        or None
+    )
+    pending_questions = []
+    if result.get("type") in {"industry_clarification", "clarification"} and state.get("assistant_content"):
+        pending_questions = [state["assistant_content"]]
+    updates = {
+        "user_goal": intent.get("user_goal"),
+        "current_task_type": intent.get("intent") or result.get("type"),
+        "current_route": state.get("route") or result.get("type"),
+        "assumptions": state.get("assumptions") or [],
+        "pending_questions": pending_questions,
+        "context_json": {
+            "last_intent": intent,
+            "last_result_type": result.get("type"),
+            "current_project_id": state.get("current_project_id"),
+            "current_file_id": state.get("current_file_id"),
+        },
+    }
+    if active_subject:
+        updates["active_subject"] = active_subject
+    ConversationContextService().update(
+        db,
+        user_id=state["user_id"],
+        conversation_id=state["conversation_id"],
+        **updates,
+    )
+
+
+def _conversation_thread_id(user_id: str, conversation_id: str) -> str:
+    return f"conversation:{user_id}:{conversation_id}"
 
 
 def route_after_intent(state: AgentState) -> Literal["industry_judge", "upload_hint", "bp_follow_up", "normal_chat"]:
@@ -308,7 +411,7 @@ def run_conversation_graph(*, user_id: str, conversation_id: str, user_message: 
     ) as observation:
         result = graph.invoke(
             initial_state,
-            config={"configurable": {"thread_id": conversation_id}},
+            config={"configurable": {"thread_id": _conversation_thread_id(user_id, conversation_id)}},
         )
         observation.update(output=result)
         return result

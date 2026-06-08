@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import bp_analysis_api, conversation_api, file_api, industry_api, performance_api, project_api, web_api
+from app.api import bp_analysis_api, conversation_api, file_api, industry_api, performance_api, project_api, user_api, web_api
 from app.core.config import get_settings
 from app.storage.database import create_database
 
@@ -34,6 +34,7 @@ def health() -> dict[str, str]:
 
 
 app.include_router(conversation_api.router)
+app.include_router(user_api.router)
 app.include_router(web_api.router)
 app.include_router(industry_api.router)
 app.include_router(file_api.router)

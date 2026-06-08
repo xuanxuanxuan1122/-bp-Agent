@@ -6,4 +6,6 @@ __pycache__/
 .idea/
 data/*.db
 data/*.log
+data/*.err
+data/*.out
 data/uploads/

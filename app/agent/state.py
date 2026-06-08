@@ -15,8 +15,22 @@ class AgentState(TypedDict, total=False):
     assumptions: list[str]
     industry_understanding: dict[str, Any] | None
     analysis_plan: dict[str, Any] | None
+    decision_mode: dict[str, Any] | None
+    expert_execution_mode: str | None
+    answer_strategy: dict[str, Any] | None
+    method_cards: list[dict[str, Any]]
+    expert_nodes_required: list[str]
+    expert_nodes_used: list[str]
+    expert_node_sources: dict[str, str]
+    required_output_fields: list[str]
+    qa_requirements: list[str]
+    customer_analysis: dict[str, Any] | None
+    business_model_analysis: dict[str, Any] | None
+    risk_disconfirmation_analysis: dict[str, Any] | None
+    investor_synthesis: dict[str, Any] | None
     opportunity_analysis: dict[str, Any] | None
     risk_analysis: dict[str, Any] | None
+    evidence_summary: dict[str, Any] | None
     industry_expert_answer: dict[str, Any] | None
     industry_judgment_id: str | None
     industry_judgment: dict[str, Any] | None
@@ -26,8 +40,14 @@ class AgentState(TypedDict, total=False):
     project_profile: dict[str, Any] | None
     parsed_pages: list[dict[str, Any]]
     latest_analysis: dict[str, Any] | None
+    user_profile: dict[str, Any] | None
+    conversation_context: dict[str, Any] | None
     conversation_summary: str | None
     chat_messages: list[dict[str, str]]
+    router_decision: dict[str, Any] | None
+    answer_mode: str | None
+    boundary_reason: str | None
+    sub_agent_state: dict[str, Any] | None
     analysis_id: str | None
     analysis_json: dict[str, Any] | None
     markdown: str | None
