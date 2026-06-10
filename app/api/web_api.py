@@ -147,6 +147,17 @@ HTML_PAGE = """
     button:hover { background: var(--primary-dark); }
     button:disabled { cursor: not-allowed; opacity: 0.55; }
 
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      text-decoration: none;
+      font-weight: 650;
+    }
+
     .secondary {
       background: var(--surface-2);
       color: var(--text);
@@ -198,7 +209,7 @@ HTML_PAGE = """
       overflow: auto;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 16px;
     }
 
     .empty {
@@ -216,13 +227,14 @@ HTML_PAGE = """
       padding: 14px 16px;
       background: var(--surface);
       box-shadow: var(--shadow);
-      white-space: pre-wrap;
       line-height: 1.65;
       font-size: 15px;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
     .message.user {
       align-self: flex-end;
+      max-width: min(720px, 86%);
       background: #e8f4f7;
       border-color: #b9dbe5;
       box-shadow: none;
@@ -230,6 +242,119 @@ HTML_PAGE = """
 
     .message.assistant {
       align-self: flex-start;
+      width: min(940px, 100%);
+      background: var(--surface);
+    }
+
+    .message-content {
+      color: var(--text);
+      line-height: 1.78;
+      word-break: break-word;
+    }
+
+    .message-content p {
+      margin: 9px 0;
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    .message-content h1,
+    .message-content h2,
+    .message-content h3 {
+      margin: 18px 0 8px;
+      color: #0f172a;
+      line-height: 1.35;
+      letter-spacing: 0;
+    }
+
+    .message-content h1 {
+      font-size: 21px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .message-content h2 {
+      font-size: 18px;
+      padding-left: 10px;
+      border-left: 3px solid var(--primary);
+    }
+
+    .message-content h3 { font-size: 16px; }
+
+    .message-content .auto-heading {
+      margin-top: 18px;
+      margin-bottom: 8px;
+      padding: 0;
+      color: #102a43;
+      font-size: 17px;
+      font-weight: 780;
+    }
+
+    .message-content strong {
+      color: #0f5268;
+      font-weight: 760;
+    }
+
+    .message-content ul,
+    .message-content ol {
+      margin: 8px 0 10px 20px;
+      padding: 0;
+    }
+
+    .message-content li { margin: 5px 0; }
+
+    .message-content hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 18px 0 14px;
+    }
+
+    .message-content blockquote {
+      margin: 12px 0;
+      padding: 10px 12px;
+      border-left: 3px solid #b8c7d8;
+      background: #f7fafc;
+      color: var(--muted);
+      border-radius: 0 6px 6px 0;
+    }
+
+    .message-content code {
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: #eef3f7;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.92em;
+    }
+
+    .message-content .deep-cta {
+      margin: 12px 0 2px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .message-content table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+
+    .message-content th,
+    .message-content td {
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .message-content th {
+      background: #f2f6fa;
+      color: #334155;
+      font-weight: 720;
+    }
+
+    .message.user .message-content {
+      white-space: pre-wrap;
     }
 
     .message.assistant.thinking {
@@ -366,6 +491,8 @@ HTML_PAGE = """
       aside { border-right: 0; border-bottom: 1px solid var(--line); }
       main { min-height: 68vh; }
       .row { flex-direction: column; align-items: stretch; }
+      .messages { padding: 18px 16px; }
+      .message.user { max-width: 94%; }
     }
   </style>
 </head>
@@ -424,6 +551,7 @@ HTML_PAGE = """
 
       <section class="stack">
         <h2>接口入口</h2>
+        <a class="secondary nav-link" href="/bp-diagnosis">BP 诊断测试台</a>
         <button class="secondary" onclick="window.open('/docs', '_blank')">打开 API 文档</button>
         <button class="secondary" onclick="window.open('/health', '_blank')">检查健康状态</button>
       </section>
@@ -465,7 +593,7 @@ HTML_PAGE = """
     </main>
   </div>
 
-  <script src="/web-app.js?v=20260603-2" defer></script>
+  <script src="/web-app.js?v=20260608-1" defer></script>
 </body>
 </html>
 """
@@ -521,7 +649,9 @@ WEB_APP_SCRIPT = r"""    let conversationId = null;
 
     function renderMessageContent(item, role, text, options = {}) {
       const status = options.status ? `<span class="stream-status">${escapeHtml(options.status)}</span>` : "";
-      item.innerHTML = `<span class="role">${roleLabel(role)}</span>${status}${escapeHtml(text)}`;
+      const contentClass = role === "assistant" ? "message-content assistant-markdown" : "message-content";
+      const content = role === "assistant" ? markdownToHtml(text) : escapeHtml(text);
+      item.innerHTML = `<span class="role">${roleLabel(role)}</span>${status}<div class="${contentClass}">${content}</div>`;
       messages.scrollTop = messages.scrollHeight;
     }
 
@@ -582,6 +712,140 @@ WEB_APP_SCRIPT = r"""    let conversationId = null;
         .replaceAll(">", "&gt;");
     }
 
+    function renderInlineMarkdown(text) {
+      return escapeHtml(text)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    }
+
+    function isAutoHeading(line) {
+      if (!line || line.length > 42) return false;
+      if (/^[\-*>#|]/.test(line)) return false;
+      if (/[。！？!?；;，,]$/.test(line)) return false;
+      const headingMarkers = [
+        "谁买单", "为什么买单", "市场结构", "竞争格局", "替代方案", "供应链",
+        "选址", "厨师", "商业模式", "单位经济", "回本周期", "客户画像",
+        "私域", "获客", "配送", "生产", "履约", "风险", "壁垒",
+        "验证路径", "下一步", "解决办法", "预算", "团队", "前提条件",
+        "能成立", "不成立", "关键假设", "反证", "判断"
+      ];
+      return headingMarkers.some((marker) => line.includes(marker));
+    }
+
+    function isDeepCtaLine(line) {
+      return line.includes("继续做深度分析") || line.includes("可以继续做一版深度分析") || line.includes("你可以直接回复");
+    }
+
+    function isTableDelimiter(line) {
+      return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+    }
+
+    function renderMarkdownTable(lines) {
+      const rows = lines
+        .filter((line) => !isTableDelimiter(line))
+        .map((line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim()));
+      if (!rows.length) return "";
+      const head = rows[0].map((cell) => `<th>${renderInlineMarkdown(cell)}</th>`).join("");
+      const body = rows.slice(1)
+        .map((row) => `<tr>${row.map((cell) => `<td>${renderInlineMarkdown(cell)}</td>`).join("")}</tr>`)
+        .join("");
+      return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    function markdownToHtml(text) {
+      const lines = String(text || "").replaceAll("\r\n", "\n").split("\n");
+      const html = [];
+      let listType = null;
+
+      function closeList() {
+        if (listType) {
+          html.push(`</${listType}>`);
+          listType = null;
+        }
+      }
+
+      for (let index = 0; index < lines.length; index += 1) {
+        const raw = lines[index];
+        const line = raw.trim();
+        if (!line) {
+          closeList();
+          continue;
+        }
+
+        if (/^-{3,}$/.test(line)) {
+          closeList();
+          html.push("<hr>");
+          continue;
+        }
+
+        if (isDeepCtaLine(line)) {
+          closeList();
+          html.push(`<div class="deep-cta">${renderInlineMarkdown(line)}</div>`);
+          continue;
+        }
+
+        if (line.includes("|") && lines[index + 1] && isTableDelimiter(lines[index + 1])) {
+          closeList();
+          const tableLines = [line, lines[index + 1]];
+          index += 2;
+          while (index < lines.length && lines[index].includes("|") && lines[index].trim()) {
+            tableLines.push(lines[index].trim());
+            index += 1;
+          }
+          index -= 1;
+          html.push(renderMarkdownTable(tableLines));
+          continue;
+        }
+
+        if (isAutoHeading(line)) {
+          closeList();
+          html.push(`<h2 class="auto-heading">${renderInlineMarkdown(line)}</h2>`);
+          continue;
+        }
+
+        const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+        if (heading) {
+          closeList();
+          const level = Math.min(heading[1].length, 3);
+          html.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
+          continue;
+        }
+
+        if (line.startsWith(">")) {
+          closeList();
+          html.push(`<blockquote>${renderInlineMarkdown(line.replace(/^>\s*/, ""))}</blockquote>`);
+          continue;
+        }
+
+        const unordered = /^[-*]\s+(.+)$/.exec(line);
+        if (unordered) {
+          if (listType !== "ul") {
+            closeList();
+            listType = "ul";
+            html.push("<ul>");
+          }
+          html.push(`<li>${renderInlineMarkdown(unordered[1])}</li>`);
+          continue;
+        }
+
+        const ordered = /^\d+[.)]\s+(.+)$/.exec(line);
+        if (ordered) {
+          if (listType !== "ol") {
+            closeList();
+            listType = "ol";
+            html.push("<ol>");
+          }
+          html.push(`<li>${renderInlineMarkdown(ordered[1])}</li>`);
+          continue;
+        }
+
+        closeList();
+        html.push(`<p>${renderInlineMarkdown(line)}</p>`);
+      }
+      closeList();
+      return html.join("");
+    }
+
     function formatDate(value) {
       if (!value) return "";
       const date = new Date(value);
@@ -640,7 +904,9 @@ WEB_APP_SCRIPT = r"""    let conversationId = null;
         return;
       }
       if (type === "error") {
-        throw new Error(data.message || "流式响应失败");
+        const error = new Error(data.message || "流式响应失败");
+        error.isServerStreamError = true;
+        throw error;
       }
     }
 
@@ -841,6 +1107,9 @@ WEB_APP_SCRIPT = r"""    let conversationId = null;
         try {
           await sendStreamingMessage(text, pending);
         } catch (streamError) {
+          if (streamError && streamError.isServerStreamError) {
+            throw streamError;
+          }
           setThinkingMessage(pending, "流式连接不稳定，正在切换普通响应");
           const data = await api(`/api/conversations/${conversationId}/chat`, {
             method: "POST",

@@ -22,6 +22,15 @@ from app.schemas.industry_expert_schema import (
 )
 
 
+def test_dynamic_answer_prompt_rejects_fixed_twenty_three_validation_recipe():
+    prompt = load_prompt("industry_dynamic_answer_writer")
+
+    assert "20 个真实" not in prompt
+    assert "找 20" not in prompt
+    assert "至少 3 个" not in prompt
+    assert "3 个愿意" not in prompt
+
+
 def _sample_answer() -> IndustryExpertAnswer:
     return IndustryExpertAnswer(
         industry="\u0041\u0049 \u521b\u4e1a\u8f85\u5bfc",
@@ -169,9 +178,11 @@ def test_direction_fallback_uses_weifeng_lenses_without_template_headings():
     assert "\u6211\u7684\u5224\u65ad" in markdown
     assert "\u5ba2\u6237\u5230\u5e95\u4e70\u4e0d\u4e70" in markdown
     assert "\u8fd9\u7b14\u8d26" in markdown
-    assert "能站住的地方" in markdown
-    assert "不成立的地方" in markdown
-    assert "验证路径" in markdown
+    assert "能站住的地方" not in markdown
+    assert "不成立的地方" not in markdown
+    assert "验证路径" not in markdown
+    assert "谁买单" not in markdown
+    assert "凭什么赢" not in markdown
     assert "\u0047\u0054\u004d" in markdown
     assert "\u0041\u0073\u0073\u0065\u0074 \u0066\u006f\u0072 \u004d\u006f\u006e\u0065\u0079" in markdown
     assert "\u5173\u952e\u5047\u8bbe" in markdown
@@ -264,6 +275,43 @@ def test_dynamic_answer_messages_include_recent_context_for_followup_continuity(
     assert "不要重复上一轮" in payload
 
 
+def test_dynamic_writer_receives_new_industry_dimension_method_cards():
+    strategy = _build_lightweight_answer_strategy(
+        "你觉得智能农机特别是智能除草机器人怎么样？",
+        IndustryQuestionUnderstanding(question_type="direction_judgment", target_subject="智能除草机器人"),
+    )
+    cards = build_method_card_payload(
+        [
+            "technology_route_card",
+            "scenario_fit_card",
+            "commercialization_card",
+            "production_chain_card",
+            "channel_service_card",
+            "regional_market_card",
+        ]
+    )
+
+    messages = build_dynamic_industry_answer_messages(
+        user_message="你觉得智能农机特别是智能除草机器人怎么样？",
+        understanding=IndustryQuestionUnderstanding(question_type="direction_judgment", target_subject="智能除草机器人"),
+        plan=IndustryAnalysisPlan(target_subject="智能除草机器人", core_question="方向判断"),
+        answer_strategy=strategy,
+        opportunity_analysis=IndustryOpportunityAnalysis(),
+        risk_analysis=IndustryRiskAnalysis(),
+        structured_answer=_sample_answer(),
+        method_cards=cards,
+    )
+
+    payload = messages[-1]["content"]
+    assert "technology_route_card" in payload
+    assert "commercialization_card" in payload
+    assert "production_chain_card" in payload
+    assert "channel_service_card" in payload
+    assert "技术路线" in payload
+    assert "回本周期" in payload
+    assert "售后" in payload
+
+
 def test_dynamic_answer_prompt_enforces_weifeng_boss_voice_not_concept_explainer():
     prompt = load_prompt("industry_dynamic_answer_writer")
 
@@ -281,6 +329,21 @@ def test_dynamic_answer_prompt_enforces_weifeng_boss_voice_not_concept_explainer
     assert "不要重复上一轮开场" in prompt
 
 
+def test_dynamic_answer_prompt_absorbs_report_dimensions_without_fixed_report_shape():
+    prompt = load_prompt("industry_dynamic_answer_writer")
+
+    assert "报告维度只作为内部分析变量" in prompt
+    assert "技术路线" in prompt
+    assert "场景适配" in prompt
+    assert "商业化" in prompt
+    assert "生产链" in prompt
+    assert "渠道和售后" in prompt
+    assert "区域市场" in prompt
+    assert "不要逐条展开成报告" in prompt
+    assert "不要把“能成立的地方”" in prompt
+    assert "内部处理标题" in prompt
+
+
 def test_dynamic_answer_prompt_requires_medium_depth_for_default_direction_judgment():
     prompt = load_prompt("industry_dynamic_answer_writer")
 
@@ -292,9 +355,8 @@ def test_dynamic_answer_prompt_requires_medium_depth_for_default_direction_judgm
     assert "单位经济" in prompt
     assert "回本周期" in prompt
     assert "渠道/售后" in prompt
-    assert "能成立的地方" in prompt
-    assert "不成立的地方" in prompt
-    assert "验证路径" in prompt
+    assert "自然段落" in prompt
+    assert "少用 Markdown 二级标题" in prompt
     assert "给短判断" not in prompt
 
 
@@ -345,6 +407,29 @@ def test_fixed_report_template_detector_catches_old_headings():
 
 ## 主要机会点
 1. 有需求
+"""
+
+    assert _uses_fixed_report_template(markdown)
+
+
+def test_fixed_report_template_detector_catches_internal_method_headings():
+    markdown = """这个方向可以看，但不能重注。
+
+**能成立的地方**
+
+痛点够痛。
+
+**不成立的地方**
+
+客户可能不买单。
+
+**谁买单、为什么现在买单**
+
+大型客户愿意算账。
+
+**凭什么赢**
+
+靠数据和渠道。
 """
 
     assert _uses_fixed_report_template(markdown)

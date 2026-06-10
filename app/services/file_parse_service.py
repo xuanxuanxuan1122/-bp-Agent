@@ -6,6 +6,8 @@ from pptx import Presentation
 from sqlalchemy.orm import Session
 
 from app.schemas.file_schema import ParsedFile, ParsedPage
+from app.services.converted_file_service import ConvertedFileService
+from app.services.markitdown_service import MarkItDownService
 from app.storage.models import FileAsset
 
 
@@ -23,6 +25,14 @@ SECTION_KEYWORDS = {
 
 
 class FileParseService:
+    PARSE_METHODS = {
+        "pdf": "pymupdf",
+        "ppt": "python-pptx",
+        "pptx": "python-pptx",
+        "doc": "python-docx",
+        "docx": "python-docx",
+    }
+
     def parse_file(self, db: Session, *, file_id: str, user_id: str) -> FileAsset:
         file_asset = self._get_file(db, file_id=file_id, user_id=user_id)
         file_asset.parse_status = "parsing"
@@ -31,6 +41,23 @@ class FileParseService:
 
         try:
             parsed = self._parse_by_type(file_asset)
+            if parsed.markdown_parse_status == "success" and parsed.full_markdown.strip():
+                converted = ConvertedFileService().save_markdown(
+                    db,
+                    source_file=file_asset,
+                    markdown=parsed.full_markdown,
+                    meta={
+                        "parse_method": parsed.parse_method,
+                        "markdown_quality": parsed.markdown_quality,
+                        "original_name": file_asset.original_name,
+                    },
+                )
+                parsed = parsed.model_copy(
+                    update={
+                        "converted_file_id": converted.id,
+                        "converted_storage_url": converted.storage_url,
+                    }
+                )
             file_asset.parse_status = "success"
             file_asset.parsed_text = parsed.full_text
             file_asset.parsed_json = parsed.model_dump()
@@ -61,6 +88,9 @@ class FileParseService:
         else:
             raise ValueError(f"Unsupported file type: {suffix}")
         full_text = "\n\n".join(page.text for page in pages)
+        markdown = MarkItDownService().extract_markdown(path, file_type=suffix)
+        base_method = self.PARSE_METHODS.get(suffix, suffix)
+        parse_method = f"{base_method}+markitdown" if markdown.status == "success" else base_method
         return ParsedFile(
             file_id=file_asset.id,
             file_name=file_asset.original_name or path.name,
@@ -69,6 +99,11 @@ class FileParseService:
             page_count=len(pages),
             pages=pages,
             full_text=full_text,
+            full_markdown=markdown.markdown,
+            parse_method=parse_method,
+            markdown_parse_status=markdown.status,
+            markdown_error=markdown.error,
+            markdown_quality=markdown.quality,
         )
 
     def _parse_pdf(self, path: Path) -> list[ParsedPage]:

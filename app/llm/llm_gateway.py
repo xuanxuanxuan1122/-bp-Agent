@@ -29,7 +29,8 @@ class LLMGateway:
         conversation_id: str | None = None,
         prompt_version: str | None = "v1",
     ) -> str:
-        payload = self._build_payload(messages, task_type, stream=stream, json_output=json_output)
+        model = self.settings.deepseek_model
+        payload = self._build_payload(messages, task_type, stream=stream, json_output=json_output, model=model)
         started = perf_counter()
         status = "success"
         error = None
@@ -42,9 +43,17 @@ class LLMGateway:
                 metadata={"task_type": task_type, "conversation_id": conversation_id, "user_id": user_id},
                 model=self.settings.deepseek_model,
             ) as generation:
-                response = self._client().create_chat_completion(**payload)
-                content = response.choices[0].message.content or ""
-                usage = getattr(response, "usage", None)
+                response = self._create_chat_completion_with_fallback(
+                    payload,
+                    primary_model=model,
+                    allow_fallback=not stream,
+                )
+                model = response["model_used"]
+                if response["fallback_error"]:
+                    error = response["fallback_error"]
+                completion = response["completion"]
+                content = completion.choices[0].message.content or ""
+                usage = getattr(completion, "usage", None)
                 if usage:
                     input_tokens = getattr(usage, "prompt_tokens", None)
                     output_tokens = getattr(usage, "completion_tokens", None)
@@ -68,6 +77,7 @@ class LLMGateway:
                 conversation_id=conversation_id,
                 task_type=task_type,
                 prompt_version=prompt_version,
+                model=model,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 latency_ms=latency_ms,
@@ -128,7 +138,8 @@ class LLMGateway:
         conversation_id: str | None = None,
         prompt_version: str | None = "v1",
     ) -> Iterator[str]:
-        payload = self._build_payload(messages, task_type, stream=True, json_output=False)
+        model = self.settings.deepseek_stream_model
+        payload = self._build_payload(messages, task_type, stream=True, json_output=False, model=model)
         started = perf_counter()
         status = "success"
         error = None
@@ -138,7 +149,7 @@ class LLMGateway:
                 f"llm:{task_type}:stream",
                 input_data={"messages": messages, "stream": True},
                 metadata={"task_type": task_type, "conversation_id": conversation_id, "user_id": user_id},
-                model=self.settings.deepseek_model,
+                model=model,
             ) as generation:
                 response = self._client().create_chat_completion(**payload)
                 for chunk in response:
@@ -160,6 +171,7 @@ class LLMGateway:
                 conversation_id=conversation_id,
                 task_type=task_type,
                 prompt_version=prompt_version,
+                model=model,
                 input_tokens=None,
                 output_tokens=None,
                 latency_ms=latency_ms,
@@ -252,6 +264,7 @@ class LLMGateway:
                 conversation_id=conversation_id,
                 task_type="deepseek_web_search",
                 prompt_version=prompt_version,
+                model=self.settings.deepseek_search_model,
                 input_tokens=None,
                 output_tokens=None,
                 latency_ms=latency_ms,
@@ -263,6 +276,30 @@ class LLMGateway:
         if self.client is None:
             self.client = DeepSeekClient()
         return self.client
+
+    def _create_chat_completion_with_fallback(
+        self,
+        payload: dict[str, Any],
+        *,
+        primary_model: str,
+        allow_fallback: bool,
+    ) -> dict[str, Any]:
+        try:
+            return {
+                "completion": self._client().create_chat_completion(**payload),
+                "model_used": primary_model,
+                "fallback_error": None,
+            }
+        except Exception as exc:
+            fallback_model = self.settings.deepseek_fallback_model
+            if not allow_fallback or not fallback_model or fallback_model == primary_model:
+                raise
+            fallback_payload = {**payload, "model": fallback_model}
+            return {
+                "completion": self._client().create_chat_completion(**fallback_payload),
+                "model_used": fallback_model,
+                "fallback_error": f"primary_model_failed:{primary_model}:{exc}",
+            }
 
     @staticmethod
     def _extract_anthropic_text(response: dict[str, Any]) -> str:
@@ -294,10 +331,11 @@ class LLMGateway:
         *,
         stream: bool,
         json_output: bool,
+        model: str | None = None,
     ) -> dict[str, Any]:
         thinking, reasoning_effort = self._task_reasoning_config(task_type)
         payload: dict[str, Any] = {
-            "model": self.settings.deepseek_model,
+            "model": model or self.settings.deepseek_model,
             "messages": messages,
             "stream": stream,
             "extra_body": {"thinking": thinking},
@@ -314,6 +352,7 @@ class LLMGateway:
             "intent_router",
             "chat_router",
             "normal_chat",
+            "bp_question_analyzer",
             "qa_checker",
             "industry_question_analyzer",
             "industry_answer_strategy",
@@ -327,7 +366,7 @@ class LLMGateway:
             "industry_risk_agent",
             "industry_investor_synthesis",
             "bp_analyzer",
-            "bp_follow_up",
+            "bp_targeted_answer",
             "project_extractor",
         }
         if task_type in no_thinking_tasks or task_type.endswith("_json_repair"):
@@ -344,6 +383,7 @@ class LLMGateway:
         conversation_id: str | None,
         task_type: str,
         prompt_version: str | None,
+        model: str,
         input_tokens: int | None,
         output_tokens: int | None,
         latency_ms: int,
@@ -357,7 +397,7 @@ class LLMGateway:
                 user_id=user_id,
                 conversation_id=conversation_id,
                 task_type=task_type,
-                model=self.settings.deepseek_model,
+                model=model,
                 prompt_version=prompt_version,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,

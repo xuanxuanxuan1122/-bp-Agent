@@ -108,6 +108,23 @@ class FileAsset(Base, TimestampMixin):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class ConvertedFileAsset(Base, TimestampMixin):
+    __tablename__ = "converted_files"
+    __table_args__ = (Index("ix_converted_files_user_source", "user_id", "source_file_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uuid_str)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    source_file_id: Mapped[str] = mapped_column(String, ForeignKey("files.id"), nullable=False, index=True)
+    conversion_type: Mapped[str] = mapped_column(String, default="markdown", nullable=False, index=True)
+    file_type: Mapped[str] = mapped_column(String, default="md", nullable=False)
+    content_type: Mapped[str] = mapped_column(String, default="text/markdown; charset=utf-8", nullable=False)
+    file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    storage_url: Mapped[str] = mapped_column(Text, nullable=False)
+    checksum: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String, default="success", nullable=False, index=True)
+    meta: Mapped[dict | None] = mapped_column("metadata", JSON, default=dict, nullable=True)
+
+
 class Project(Base, TimestampMixin):
     __tablename__ = "projects"
 

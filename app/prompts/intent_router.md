@@ -6,9 +6,10 @@ Intents:
 1. industry_judgment: The user asks whether an industry, market, startup direction, or sector is worth exploring.
 2. project_idea_judgment: The user describes a startup idea and wants a judgment.
 3. bp_upload_intent: The user wants to upload or analyze a BP/business plan file.
-4. bp_analysis: The user already uploaded a BP and wants analysis.
-5. bp_follow_up: The user asks follow-up questions about an uploaded/analyzed BP.
-6. normal_chat: Greetings, identity/memory questions, product capability questions, general chat, or anything unrelated to industry analysis.
+4. bp_targeted_question: The user asks a specific question about the currently bound BP/project.
+5. bp_full_diagnosis: The user wants a full BP diagnosis/report.
+6. bp_revision_request: The user wants page/section rewrite or revision advice for the current BP.
+7. normal_chat: Greetings, identity/memory questions, product capability questions, general chat, or anything unrelated to industry analysis.
 
 Boundary rules:
 1. Set is_industry_analysis=true only when the user is asking about industry research, sector opportunity, market direction, startup feasibility, competition, commercialization, target customers, business validation, or entry point.

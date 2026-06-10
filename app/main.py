@@ -3,7 +3,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import bp_analysis_api, conversation_api, file_api, industry_api, performance_api, project_api, user_api, web_api
+from app.api import (
+    bp_analysis_api,
+    bp_diagnosis_test_api,
+    conversation_api,
+    file_api,
+    industry_api,
+    performance_api,
+    project_api,
+    user_api,
+    web_api,
+)
 from app.core.config import get_settings
 from app.storage.database import create_database
 
@@ -40,4 +50,5 @@ app.include_router(industry_api.router)
 app.include_router(file_api.router)
 app.include_router(project_api.router)
 app.include_router(bp_analysis_api.router)
+app.include_router(bp_diagnosis_test_api.router)
 app.include_router(performance_api.router)

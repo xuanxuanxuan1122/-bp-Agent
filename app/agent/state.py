@@ -39,13 +39,17 @@ class AgentState(TypedDict, total=False):
     current_file_id: str | None
     project_profile: dict[str, Any] | None
     parsed_pages: list[dict[str, Any]]
+    markdown_context: str | None
     latest_analysis: dict[str, Any] | None
+    latest_analysis_model: Any | None
     user_profile: dict[str, Any] | None
     conversation_context: dict[str, Any] | None
     conversation_summary: str | None
     chat_messages: list[dict[str, str]]
     router_decision: dict[str, Any] | None
     answer_mode: str | None
+    answer_level: str | None
+    force_deep_analysis: bool
     boundary_reason: str | None
     sub_agent_state: dict[str, Any] | None
     analysis_id: str | None

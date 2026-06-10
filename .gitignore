@@ -9,3 +9,5 @@ data/*.log
 data/*.err
 data/*.out
 data/uploads/
+data/converted/
+outputs/

@@ -18,6 +18,13 @@ class ParsedFile(BaseModel):
     page_count: int
     pages: list[ParsedPage]
     full_text: str
+    full_markdown: str = ""
+    parse_method: str = ""
+    markdown_parse_status: str = "not_run"
+    markdown_error: str | None = None
+    markdown_quality: dict[str, Any] | None = None
+    converted_file_id: str | None = None
+    converted_storage_url: str | None = None
 
 
 class FileOut(BaseModel):
@@ -47,3 +54,21 @@ class ParseStatusResponse(BaseModel):
     parse_status: str
     error_message: str | None = None
     parsed: ParsedFile | None = None
+
+
+class ConvertedFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    user_id: str
+    source_file_id: str
+    conversion_type: str
+    file_type: str
+    content_type: str
+    file_size: int | None = None
+    storage_url: str
+    checksum: str | None = None
+    status: str
+    meta: dict[str, Any] | None = None
+    created_at: datetime
+    updated_at: datetime

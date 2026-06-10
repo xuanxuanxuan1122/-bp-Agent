@@ -141,7 +141,7 @@ class ChatAgentService:
                 {"conversation_id": conversation_id, "result": graph_state.get("result")},
             )
         except Exception as exc:
-            yield self._event(StreamEventType.ERROR, {"message": str(exc)})
+            yield self._event(StreamEventType.ERROR, {"message": self._safe_stream_error_message(exc)})
 
     def _stream_general_chat_response(
         self,
@@ -245,6 +245,13 @@ class ChatAgentService:
         markdown = "".join(chunks).strip()
         if not markdown:
             raise ValueError("DeepSeek stream returned an empty industry answer.")
+        markdown = chat_graph._append_deep_analysis_cta_if_needed(markdown, decision)
+        cta = ""
+        if decision.should_suggest_deep_analysis and "继续做深度分析" in markdown:
+            base_without_cta = "".join(chunks).strip()
+            cta = markdown[len(base_without_cta) :]
+        if cta:
+            yield from self._stream_static_content(cta)
 
         expert_state = {
             **expert_state,
@@ -272,6 +279,8 @@ class ChatAgentService:
                 "judgment": expert_state.get("industry_judgment"),
                 "expert": expert_result.get("expert"),
                 "_qa": expert_state.get("qa_result"),
+                "answer_level": decision.answer_level,
+                "should_suggest_deep_analysis": decision.should_suggest_deep_analysis,
             },
         }
 
@@ -281,11 +290,15 @@ class ChatAgentService:
         *,
         subject_hint: str | None,
     ) -> tuple[AgentState, str | None]:
+        decision = chat_graph._decision_from_state_or_fallback(state)
         expert_state: AgentState = {
             "user_id": state["user_id"],
             "conversation_id": state["conversation_id"],
             "user_message": state["user_message"],
             "subject_hint": subject_hint or state.get("target_subject"),
+            "answer_level": decision.answer_level,
+            "answer_mode": decision.answer_mode,
+            "force_deep_analysis": decision.answer_level == "industry_deep",
             "errors": [],
         }
         expert_state = industry_graph.load_recent_context_node(expert_state)
@@ -418,6 +431,13 @@ class ChatAgentService:
             text[index : index + self._STREAM_CHUNK_SIZE]
             for index in range(0, len(text), self._STREAM_CHUNK_SIZE)
         ]
+
+    @staticmethod
+    def _safe_stream_error_message(exc: Exception) -> str:
+        message = str(exc)
+        if "Conversation not found" in message:
+            return "当前会话不存在，或不属于当前用户。请刷新会话列表后重试。"
+        return "流式响应中断了。请稍后重试，或刷新会话后再发一次。"
 
     @staticmethod
     def _event(event_type: StreamEventType, data: dict[str, Any]) -> str:

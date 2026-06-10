@@ -74,6 +74,47 @@ def test_general_chat_stream_uses_deepseek_stream_text(monkeypatch):
         Base.metadata.drop_all(bind=client.testing_engine)
 
 
+def test_unmatched_general_chat_stream_routes_to_simple_chat(monkeypatch):
+    client = _client_with_memory_db()
+    stream_calls = []
+
+    def fake_stream_text(self, messages, task_type, **kwargs):
+        stream_calls.append({"task_type": task_type, "messages": messages})
+        yield "可以先吃点清淡的，"
+        yield "别空着肚子硬扛。"
+
+    monkeypatch.setattr("app.services.chat_agent_service.LLMGateway.stream_text", fake_stream_text)
+
+    try:
+        created = client.post(
+            "/api/conversations",
+            json={"title": "stream general chat"},
+            headers={"X-User-Id": "stream_user"},
+        )
+        conversation_id = created.json()["id"]
+
+        response = client.post(
+            f"/api/conversations/{conversation_id}/chat/stream",
+            json={"content": "今天晚上吃什么"},
+            headers={"X-User-Id": "stream_user"},
+        )
+
+        assert response.status_code == 200
+        body = response.text
+        assert "event: error" not in body
+        assert stream_calls
+        assert stream_calls[0]["task_type"] == "chat_agent"
+        assert "可以先吃点清淡的，" in body
+
+        with client.testing_session_local() as db:
+            messages = db.query(Message).filter(Message.conversation_id == conversation_id).all()
+            assert [message.role for message in messages] == ["user", "assistant"]
+            assert messages[-1].content == "可以先吃点清淡的，别空着肚子硬扛。"
+    finally:
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=client.testing_engine)
+
+
 def test_industry_chat_stream_uses_deepseek_stream_for_final_answer(monkeypatch):
     import app.services.chat_agent_service as chat_agent_service
 
@@ -95,6 +136,9 @@ def test_industry_chat_stream_uses_deepseek_stream_for_final_answer(monkeypatch)
                 "needs_clarification": False,
                 "clarifying_question": "",
                 "answer_mode": "standard",
+                "answer_level": "industry_brief",
+                "should_suggest_deep_analysis": True,
+                "deep_analysis_reason": "可继续补公开资料做深度分析。",
                 "risk_level": "normal",
             },
         }
@@ -252,13 +296,15 @@ def test_industry_chat_stream_uses_deepseek_stream_for_final_answer(monkeypatch)
         assert stream_calls[0]["task_type"] == "industry_dynamic_answer_writer"
         assert "evidence_summary" in stream_calls[0]["messages"][-1]["content"]
         assert "deepseek_web_search" in stream_calls[0]["messages"][-1]["content"]
-        assert body.count("event: llm_chunk") == 2
+        assert body.count("event: llm_chunk") > 2
         assert "AI 创业辅导" in body
         assert "要先验证谁付费。" in body
+        assert "继续做深度分析" in body
 
         with client.testing_session_local() as db:
             messages = db.query(Message).filter(Message.conversation_id == conversation_id).all()
-            assert messages[-1].content == "AI 创业辅导要先验证谁付费。"
+            assert "AI 创业辅导要先验证谁付费。" in messages[-1].content
+            assert "继续做深度分析" in messages[-1].content
     finally:
         app.dependency_overrides.clear()
         Base.metadata.drop_all(bind=client.testing_engine)

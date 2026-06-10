@@ -23,10 +23,12 @@ Routes:
 
 Depth rules:
 1. Ordinary greetings and self-introductions should use general_startup_chat with answer_mode="quick".
-2. Concrete startup or industry judgment should use industry_expert with answer_mode="standard".
-3. Requests for deep research, investment analysis, or full reports should use industry_expert with answer_mode="deep".
+2. Concrete startup or industry judgment should use industry_expert with answer_mode="standard" and answer_level="industry_brief".
+3. Requests for deep research, investment analysis, public evidence, competitors, latest policy, market data, or full reports should use industry_expert with answer_mode="deep" and answer_level="industry_deep".
 4. High-risk medical/legal/stock buy-sell/illegal requests should use boundary_response.
 5. If the subject is too vague, choose clarification and ask one short clarifying question.
+6. For ordinary non-business chat, use answer_level="general_chat".
+7. For a normal industry_brief answer, set should_suggest_deep_analysis=true so the product can invite the user to continue with deeper analysis.
 
 Output only one JSON object:
 {
@@ -40,5 +42,8 @@ Output only one JSON object:
   "needs_clarification": false,
   "clarifying_question": "",
   "answer_mode": "quick",
+  "answer_level": "general_chat",
+  "should_suggest_deep_analysis": false,
+  "deep_analysis_reason": "",
   "risk_level": "normal"
 }

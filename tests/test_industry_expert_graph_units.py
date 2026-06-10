@@ -1,6 +1,7 @@
 from app.agent.graphs.industry_expert_graph import (
     _answer_mentions_subject,
     _build_lightweight_answer_strategy,
+    _build_local_risk_disconfirmation_analysis,
     _enforce_target_subject,
     answer_strategy_node,
     business_model_agent_node,
@@ -15,7 +16,30 @@ from app.agent.graphs.industry_expert_graph import (
     understand_question_node,
 )
 from app.agent.skills import industry_expert as industry_expert_skill
+from app.agent.skills.method_cards import select_method_cards
 from app.schemas.industry_expert_schema import IndustryExpertAnswer, IndustryOpportunityItem, IndustryRiskItem
+
+
+def test_local_risk_disconfirmation_uses_dynamic_strategy_not_fixed_twenty_three_recipe():
+    analysis = _build_local_risk_disconfirmation_analysis(
+        {
+            "user_message": "AI 创业辅导这个方向值得做吗？",
+            "industry_understanding": {
+                "target_subject": "AI 创业辅导",
+                "question_type": "direction_judgment",
+                "user_focus": [],
+                "missing_info": [],
+                "assumptions": [],
+            },
+        }
+    )
+
+    joined = "\n".join([*analysis.validation_tests, *analysis.stop_conditions, *analysis.disconfirming_evidence])
+
+    assert "20 个" not in joined
+    assert "至少 3 个" not in joined
+    assert "千问" in joined or "豆包" in joined
+    assert "工作流" in joined or "复用资产" in joined or "数据资产" in joined
 
 
 def test_route_after_understanding_asks_only_when_target_missing():
@@ -310,6 +334,62 @@ def test_method_card_selector_outputs_nodes_fields_and_qa_requirements():
     assert any("谁付钱" in item for item in state["qa_requirements"])
 
 
+def test_smart_weeding_robot_selects_commercialization_and_hardware_cards():
+    selected = select_method_cards(
+        answer_mode="direction_brief",
+        question_type="direction_judgment",
+        user_message="你觉得智能农机特别是智能除草机器人怎么样？",
+    )
+
+    assert "customer_demand_card" in selected
+    assert "commercialization_card" in selected
+    assert "technology_route_card" in selected
+    assert "scenario_fit_card" in selected
+    assert "channel_service_card" in selected
+    assert "bp_diagnosis_card" not in selected
+
+
+def test_market_buyer_followup_selects_payer_channel_regional_cards_without_restarting():
+    state = method_card_selector_node(
+        {
+            "user_message": "那我这个机器的市场怎么样，又有哪些人愿意买单，我该往哪些人身上推荐？",
+            "question_type": "market_customer",
+            "decision_mode": {"mode": "quick_judgment", "expert_nodes_required": []},
+            "answer_strategy": industry_expert_skill.IndustryAnswerStrategy(
+                target_subject="智能除草机器人",
+                answer_mode="entry_point",
+            ).model_dump(),
+        }
+    )
+
+    card_names = [card["name"] for card in state["method_cards"]]
+    qa = "\n".join(state["qa_requirements"])
+    fields = state["required_output_fields"]
+    assert "commercialization_card" in card_names
+    assert "regional_market_card" in card_names
+    assert "channel_service_card" in card_names
+    assert "payer_segments" in fields
+    assert "channel_owner" in fields
+    assert "regional_fit" in fields
+    assert "买单人" in qa
+    assert "渠道" in qa
+    assert "区域" in qa
+    assert "bp_diagnosis_card" not in card_names
+
+
+def test_manufacturing_experience_followup_selects_production_chain_cards():
+    selected = select_method_cards(
+        answer_mode="entry_point",
+        question_type="entry_point",
+        user_message="我已经有成熟的农机制造经历，做智能除草机器人还需要注意什么？",
+    )
+
+    assert "production_chain_card" in selected
+    assert "technology_route_card" in selected
+    assert "channel_service_card" in selected
+    assert "commercialization_card" in selected
+
+
 def test_answer_strategy_exposes_investor_brief_shape_for_default_direction_and_deep_modes():
     quick_strategy = _build_lightweight_answer_strategy(
         "AI 创业辅导这个方向值得做吗？",
@@ -361,6 +441,62 @@ def test_core_expert_nodes_create_structured_commercial_judgments():
     assert state["business_model_analysis"]["assetization_potential"] in {"high", "medium", "low"}
     assert state["risk_disconfirmation_analysis"]["fatal_risk"]
     assert state["risk_disconfirmation_analysis"]["stop_conditions"]
+
+
+def test_smart_weeding_fast_nodes_create_hardware_agri_specific_judgments():
+    base_state = {
+        "user_message": "你觉得智能农机特别是智能除草机器人怎么样？",
+        "target_subject": "智能除草机器人",
+        "industry_understanding": industry_expert_skill.IndustryQuestionUnderstanding(
+            question_type="direction_judgment",
+            target_subject="智能除草机器人",
+        ).model_dump(),
+        "decision_mode": {"mode": "quick_judgment"},
+        "method_cards": [
+            {"name": name}
+            for name in select_method_cards(
+                answer_mode="direction_brief",
+                question_type="direction_judgment",
+                user_message="你觉得智能农机特别是智能除草机器人怎么样？",
+            )
+        ],
+        "expert_nodes_required": ["customer_agent", "business_model_agent", "risk_agent"],
+    }
+
+    state = customer_agent_node(base_state)
+    state = business_model_agent_node(state)
+    state = risk_agent_node(state)
+
+    customer_text = " ".join(
+        [
+            state["customer_analysis"]["user"],
+            state["customer_analysis"]["payer"],
+            *state["customer_analysis"]["current_alternatives"],
+            *state["customer_analysis"]["validation_questions"],
+        ]
+    )
+    business_text = " ".join(
+        [
+            state["business_model_analysis"]["first_transaction"],
+            state["business_model_analysis"]["pricing_model"],
+            state["business_model_analysis"]["main_bottleneck"],
+        ]
+    )
+    risk_text = " ".join(
+        [
+            state["risk_disconfirmation_analysis"]["fatal_risk"],
+            *state["risk_disconfirmation_analysis"]["disconfirming_evidence"],
+            *state["risk_disconfirmation_analysis"]["stop_conditions"],
+            *state["risk_disconfirmation_analysis"]["validation_tests"],
+        ]
+    )
+
+    assert "合作社" in customer_text or "种植基地" in customer_text
+    assert "按亩" in business_text or "租赁" in business_text
+    assert "回本" in business_text
+    assert "伤苗" in risk_text
+    assert "除净率" in risk_text
+    assert "售后" in risk_text or "维修" in risk_text
 
 
 def test_fast_expert_nodes_do_not_call_llm_expert_functions(monkeypatch):

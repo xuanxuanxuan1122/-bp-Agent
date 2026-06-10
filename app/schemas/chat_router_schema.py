@@ -24,6 +24,8 @@ ChatRoute = Literal[
     "general_startup_chat",
 ]
 
+AnswerLevel = Literal["general_chat", "industry_brief", "industry_deep"]
+
 
 class ChatRouteDecision(BaseModel):
     in_scope: bool = Field(description="Whether the question is within startup, industry, or project analysis scope.")
@@ -36,4 +38,7 @@ class ChatRouteDecision(BaseModel):
     needs_clarification: bool = False
     clarifying_question: str = ""
     answer_mode: Literal["quick", "standard", "deep"] = "quick"
+    answer_level: AnswerLevel = "general_chat"
+    should_suggest_deep_analysis: bool = False
+    deep_analysis_reason: str = ""
     risk_level: Literal["low", "normal", "high"] = "normal"

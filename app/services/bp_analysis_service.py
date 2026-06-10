@@ -1,7 +1,7 @@
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from app.agent.graphs.bp_graph import mark_analysis_failed, run_bp_analysis_graph
+from app.agent.graphs.bp_graph import run_bp_analysis_graph
 from app.core.config import get_settings
 from app.storage.models import BPAnalysis as BPAnalysisModel
 from app.storage.models import Conversation, Project
@@ -36,9 +36,13 @@ class BPAnalysisService:
             task_id = str(async_result.id)
         except Exception as exc:
             if not settings.celery_fallback_to_sync:
-                mark_analysis_failed(analysis_id, f"Failed to enqueue analysis task: {exc}")
+                self._mark_failed(db, analysis_id=analysis_id, error=f"Failed to enqueue analysis task: {exc}")
                 raise
-            run_bp_analysis_graph(analysis_id)
+            try:
+                run_bp_analysis_graph(analysis_id)
+            except Exception as graph_exc:
+                self._mark_failed(db, analysis_id=analysis_id, error=str(graph_exc))
+                raise
             task_id = "local-sync"
 
         analysis = db.get(BPAnalysisModel, analysis_id)
@@ -61,6 +65,16 @@ class BPAnalysisService:
             .order_by(desc(BPAnalysisModel.created_at))
             .first()
         )
+
+    @staticmethod
+    def _mark_failed(db: Session, *, analysis_id: str, error: str) -> None:
+        analysis = db.get(BPAnalysisModel, analysis_id)
+        if analysis is None:
+            return
+        analysis.status = "failed"
+        analysis.error_message = error
+        db.commit()
+        db.refresh(analysis)
 
 
 def run_bp_analysis_task(analysis_id: str) -> None:

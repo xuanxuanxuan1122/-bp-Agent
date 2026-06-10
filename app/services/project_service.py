@@ -21,6 +21,7 @@ class ProjectService:
             db=db,
             user_id=user_id,
             conversation_id=file_asset.conversation_id,
+            markdown_context=_usable_markdown(file_asset.parsed_json),
         )
         project = Project(
             user_id=user_id,
@@ -50,3 +51,9 @@ class ProjectService:
         if project is None or project.user_id != user_id:
             raise ValueError("Project not found.")
         return project
+
+
+def _usable_markdown(parsed_json: dict | None) -> str | None:
+    if not parsed_json or parsed_json.get("markdown_parse_status") != "success":
+        return None
+    return parsed_json.get("full_markdown") or None

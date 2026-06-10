@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
@@ -9,6 +9,7 @@ from sqlalchemy import desc
 from app.agent.checkpoint import get_langgraph_checkpointer
 from app.agent.skills.evidence_search import build_evidence_search_query, should_use_evidence_search
 from app.agent.skills import industry_expert as industry_expert_skill
+from app.agent.skills.disconfirmation_strategy import build_dynamic_disconfirmation_strategy
 from app.agent.skills.method_cards import build_method_card_payload, select_method_cards
 from app.agent.state import AgentState
 from app.core.config import get_settings
@@ -28,6 +29,7 @@ from app.schemas.industry_expert_schema import (
     InvestorSynthesis,
     RiskDisconfirmationAnalysis,
 )
+from app.schemas.project_schema import ProjectProfile
 from app.schemas.industry_schema import IndustryJudgment, Opportunity, Risk
 from app.storage.database import SessionLocal
 from app.storage.models import Conversation, IndustryJudgment as IndustryJudgmentModel, Message
@@ -44,6 +46,25 @@ FIXED_REPORT_TEMPLATE_MARKERS = (
     "## 最应该验证",
     "## 建议切入点",
     "## 结论",
+)
+
+INTERNAL_METHOD_TITLE_MARKERS = (
+    "**能成立的地方**",
+    "**不成立的地方**",
+    "**谁买单、为什么现在买单**",
+    "**这笔账能不能跑通**",
+    "**凭什么赢**",
+    "**什么信号会推翻判断**",
+    "**现在最值得做的验证**",
+    "**验证路径**",
+    "## 能成立的地方",
+    "## 不成立的地方",
+    "## 谁买单、为什么现在买单",
+    "## 这笔账能不能跑通",
+    "## 凭什么赢",
+    "## 什么信号会推翻判断",
+    "## 现在最值得做的验证",
+    "## 验证路径",
 )
 
 
@@ -155,13 +176,14 @@ def decision_mode_selector_node(state: AgentState) -> AgentState:
         nodes = ["customer_agent", "business_model_agent", "risk_agent"]
         reason = "用户需要选择或切入建议，需要保留客户、交易和风险三个判断。"
 
-    if any(keyword in text for keyword in ["完整", "全面", "深度", "详细判断", "系统分析"]):
+    force_deep_analysis = bool(state.get("force_deep_analysis") or state.get("answer_level") == "industry_deep")
+    if force_deep_analysis or any(keyword in text for keyword in ["完整", "全面", "深度", "详细判断", "系统分析"]):
         mode = "deep_screening"
         nodes = ["customer_agent", "business_model_agent", "risk_agent"]
         reason = "用户要求更完整判断，当前 MVP 先跑三类核心专家节点。"
         answer_depth = "deep"
 
-    evidence_mode = "need_web_or_database" if should_use_evidence_search(text) else "user_context_only"
+    evidence_mode = "need_web_or_database" if force_deep_analysis or should_use_evidence_search(text) else "user_context_only"
     expert_execution_mode = _resolve_expert_execution_mode(mode)
     answer_shape = _answer_shape_for_decision(
         mode=mode,
@@ -319,6 +341,12 @@ def _required_nodes_from_cards(card_names: list[str]) -> list[str]:
         "risk_uncertainty_card": "risk_agent",
         "weifeng_special_lens_card": "risk_agent",
         "founder_judgement_card": "customer_agent",
+        "technology_route_card": "risk_agent",
+        "scenario_fit_card": "customer_agent",
+        "commercialization_card": "business_model_agent",
+        "production_chain_card": "business_model_agent",
+        "channel_service_card": "risk_agent",
+        "regional_market_card": "customer_agent",
     }
     nodes: list[str] = []
     for card_name in card_names:
@@ -346,6 +374,24 @@ def _method_contract_from_cards(card_names: list[str]) -> tuple[list[str], list[
     if "founder_judgement_card" in card_names:
         fields.extend(["suitable_team_type", "missing_capabilities"])
         qa.append("必须判断什么团队更适合做，以及缺什么能力。")
+    if "technology_route_card" in card_names:
+        fields.extend(["technical_route", "route_maturity", "engineering_bottleneck"])
+        qa.append("必须讲清技术路线成熟度、工程瓶颈或路线选择陷阱，不能只说技术先进。")
+    if "scenario_fit_card" in card_names:
+        fields.extend(["first_test_scenario", "scenario_constraints", "replication_risk"])
+        qa.append("必须指出第一批最值得验证的具体场景，以及为什么这个场景比泛市场更适合。")
+    if "commercialization_card" in card_names:
+        fields.extend(["payer_segments", "payment_form", "payback_logic", "transaction_friction"])
+        qa.append("必须讲清买单人分层、付费形式、回本逻辑或交易摩擦。")
+    if "production_chain_card" in card_names:
+        fields.extend(["core_components", "manufacturing_risk", "cost_down_path", "quality_control_risk"])
+        qa.append("必须讲清供应链、制造、成本、品控或质保约束。")
+    if "channel_service_card" in card_names:
+        fields.extend(["channel_owner", "service_radius", "aftersales_pressure", "spare_parts_risk"])
+        qa.append("必须讲清渠道、售后、服务半径或备件维修压力。")
+    if "regional_market_card" in card_names:
+        fields.extend(["regional_fit", "policy_or_subsidy_dependency", "certification_or_localization_risk"])
+        qa.append("必须讲清区域差异、政策/补贴/认证依赖，或说明当前公开证据不足。")
 
     deduped_fields = list(dict.fromkeys(fields))
     deduped_qa = list(dict.fromkeys(qa))
@@ -363,6 +409,26 @@ def _should_use_llm_expert(state: AgentState) -> bool:
 
 def _with_expert_source(state: AgentState, node_name: str, source: str) -> dict[str, str]:
     return {**state.get("expert_node_sources", {}), node_name: source}
+
+
+def _selected_card_names(state: AgentState) -> set[str]:
+    cards = state.get("method_cards") or []
+    return {str(card.get("name", "")) for card in cards if isinstance(card, dict)}
+
+
+def _is_hardware_agri_context(state: AgentState) -> bool:
+    text = f"{state.get('user_message', '')} {_target_subject_from_state(state)}"
+    card_names = _selected_card_names(state)
+    hardware_terms = ("农机", "除草", "机器人", "设备", "硬件", "制造", "量产", "传感器", "底盘")
+    return any(term in text for term in hardware_terms) or bool(
+        card_names
+        & {
+            "technology_route_card",
+            "scenario_fit_card",
+            "production_chain_card",
+            "channel_service_card",
+        }
+    )
 
 
 def customer_agent_node(state: AgentState) -> AgentState:
@@ -408,6 +474,10 @@ def _build_local_customer_analysis(state: AgentState) -> CustomerDemandAnalysis:
         user = "早期创业者、准备融资或正在验证项目的创始人"
         payer = "可能是愿意为一次具体诊断付费的创始人，也可能是创业服务机构"
         decision_maker = "创始人本人通常就是决策者，但付费强度需要验证"
+    elif _is_hardware_agri_context(state):
+        user = "高附加值作物种植基地、合作社或农服组织的一线作业团队"
+        payer = "真正买单人大概率是种植基地老板、合作社负责人或农服组织负责人"
+        decision_maker = "采购决策通常由基地经营者、合作社负责人、农机服务组织和经销/补贴渠道共同影响"
 
     return CustomerDemandAnalysis(
         customer_clarity="medium",
@@ -415,14 +485,33 @@ def _build_local_customer_analysis(state: AgentState) -> CustomerDemandAnalysis:
         payer=payer,
         decision_maker=decision_maker,
         pain_strength="medium",
-        current_alternatives=["自己摸索", "免费内容", "千问、豆包等通用模型", "人工顾问或社群"],
-        why_now="AI 降低了初步判断和个性化反馈成本，但付费场景仍要靠真实交易验证。",
+        current_alternatives=(
+            ["人工除草", "化学除草", "地膜覆盖", "传统农机或农服外包"]
+            if _is_hardware_agri_context(state)
+            else ["自己摸索", "免费内容", "千问、豆包等通用模型", "人工顾问或社群"]
+        ),
+        why_now=(
+            "人工成本、农时压力和部分作物的减药/禁药约束让客户更愿意重新计算除草方式。"
+            if _is_hardware_agri_context(state)
+            else "AI 降低了初步判断和个性化反馈成本，但付费场景仍要靠真实交易验证。"
+        ),
         willingness_to_pay="uncertain",
-        red_flags=["愿意提问不等于愿意付费", "目标客户如果过宽，产品和获客都会失焦"],
-        validation_questions=[
-            "谁会为一次明确结果付费，而不是只愿意免费试用？",
-            "用户现在不用这个方案时，替代方案是什么？",
-        ],
+        red_flags=(
+            ["客户愿意看演示不等于愿意采购或租赁", "不同作物、地块和农时会让产品复制难度变高"]
+            if _is_hardware_agri_context(state)
+            else ["愿意提问不等于愿意付费", "目标客户如果过宽，产品和获客都会失焦"]
+        ),
+        validation_questions=(
+            [
+                "目标作物和地块里，客户现在每亩除草成本、农时损失和替代方案分别是多少？",
+                "采购、租赁、按亩服务三种模式里，哪一种最符合客户现金流和回本周期？",
+            ]
+            if _is_hardware_agri_context(state)
+            else [
+                "谁会为一次明确结果付费，付费动作背后的预算、决策链和替代方案是什么？",
+                "用户现在不用这个方案时，替代方案是什么？",
+            ]
+        ),
         confidence="medium",
     )
 
@@ -465,6 +554,19 @@ def business_model_agent_node(state: AgentState) -> AgentState:
 
 def _build_local_business_model_analysis(state: AgentState) -> BusinessModelAnalysis:
     subject = _target_subject_from_state(state) or "这个方向"
+    if _is_hardware_agri_context(state):
+        return BusinessModelAnalysis(
+            first_transaction=f"围绕 {subject} 的第一笔交易更适合从按亩服务、季节租赁或区域样板客户开始，而不是直接大规模卖断设备。",
+            pricing_model="设备销售 / 租赁 / 按亩服务可以并行测算，但第一阶段要用回本周期和亩均毛利筛掉伪需求。",
+            delivery_model="需要把设备、操作培训、备件、远程诊断、经销商维修和农忙期响应打成一套交付系统。",
+            repeatability="medium",
+            scalability="medium",
+            assetization_potential="medium",
+            time_for_money_risk="如果售后、调度和现场维修都靠人工硬扛，规模越大越容易被服务成本吃掉利润。",
+            asset_for_money_path="沉淀按作物/地块的作业参数、视觉数据、售后 SOP、备件体系和经销商培训体系。",
+            main_bottleneck="回本周期、田间可靠性、渠道售后和备件响应能否同时跑通。",
+            confidence="medium",
+        )
     return BusinessModelAnalysis(
         first_transaction=f"围绕 {subject} 做一次可收费的小闭环，例如一次诊断、一次评估或一个明确交付物。",
         pricing_model="按次 / 服务包 / 订阅的轻量组合，第一版先用按次付费验证。",
@@ -518,27 +620,59 @@ def risk_agent_node(state: AgentState) -> AgentState:
 
 
 def _build_local_risk_disconfirmation_analysis(state: AgentState) -> RiskDisconfirmationAnalysis:
-    subject = _target_subject_from_state(state) or "这个方向"
+    subject = _target_subject_from_state(state) or "this_direction"
+    dynamic = build_dynamic_disconfirmation_strategy(_project_profile_from_industry_state(state, subject))
+    return _risk_from_dynamic_strategy(subject, dynamic)
+
+
+def _project_profile_from_industry_state(state: AgentState, subject: str) -> ProjectProfile:
+    understanding = state.get("industry_understanding") or {}
+    business = state.get("business_model_analysis") or {}
+    customer = state.get("customer_analysis") or {}
+    return ProjectProfile(
+        project_name=subject,
+        one_liner=subject,
+        industry=subject,
+        target_customers=[customer.get("payer") or customer.get("user") or ""],
+        target_users=[customer.get("user") or ""],
+        pain_points=customer.get("red_flags") or [],
+        solution=subject,
+        product_form=subject,
+        core_features=[],
+        business_model=business.get("pricing_model") or business.get("first_transaction") or "",
+        pricing=business.get("pricing_model") or "",
+        competition=customer.get("current_alternatives") or [],
+        advantages=[],
+        team="",
+        current_progress="",
+        financing_plan="",
+        use_of_funds="",
+        missing_info=understanding.get("missing_info") or [],
+        source_pages={},
+    )
+
+
+def _risk_from_dynamic_strategy(subject: str, strategy: dict) -> RiskDisconfirmationAnalysis:
+    tests = strategy.get("disconfirmation_tests") or []
+    disconfirming_evidence = [item.get("disconfirming_signal", "") for item in tests if item.get("disconfirming_signal")]
+    validation_tests = [item.get("validation_method", "") for item in tests if item.get("validation_method")]
+    evidence_required = [item.get("evidence_required", "") for item in tests if item.get("evidence_required")]
+    primary_uncertainties = strategy.get("primary_uncertainties") or ["关键假设尚未明确"]
+    fatal_risk = f"{subject} 最需要反证的是：{primary_uncertainties[0]}"
+    recommended_action = (
+        f"先围绕 {strategy.get('project_type', 'general_project')} 类型项目最脆弱的假设做验证。"
+        "验证方法跟着项目类型走，不固定套用一种用户访谈或试用动作。"
+    )
     return RiskDisconfirmationAnalysis(
-        fatal_risk=f"{subject} 的致命风险是用户觉得有启发，但不愿意为明确结果付费。",
+        fatal_risk=fatal_risk,
         risk_level="high",
-        disconfirming_evidence=[
-            "访谈后用户只愿意免费体验，不愿意为一次具体交付付费。",
-            "用户认为千问、豆包等通用模型已经足够解决当前问题。",
-            "每次交付都必须重度人工介入，无法沉淀为流程、数据或案例资产。",
-        ],
-        stop_conditions=[
-            "2-4 周内找不到愿意付费试用的真实用户。",
-            "用户只认可内容价值，不认可交易价值。",
-        ],
-        reversible_risks=["目标客户过宽", "定价假设不清", "交付流程暂时偏人工"],
-        irreversible_risks=["没有可付费场景", "无法形成差异化判断资产"],
-        validation_tests=[
-            "2 周内访谈 20 个目标用户，至少 3 个愿意为一次明确结果付费。",
-            "用同一个问题对比通用模型输出和你的结构化判断，看用户是否愿意为差异付费。",
-        ],
-        recommended_action="先做小额付费验证，不要直接投入完整平台开发。",
-        confidence="medium",
+        disconfirming_evidence=disconfirming_evidence,
+        stop_conditions=disconfirming_evidence[:2],
+        reversible_risks=primary_uncertainties[:2],
+        irreversible_risks=disconfirming_evidence[:2],
+        validation_tests=validation_tests,
+        recommended_action=recommended_action,
+        confidence="medium" if evidence_required else "low",
     )
 
 
@@ -661,7 +795,8 @@ def risk_analysis_node(state: AgentState) -> AgentState:
 
 
 def evidence_search_node(state: AgentState) -> AgentState:
-    if not should_use_evidence_search(state["user_message"]):
+    force_deep_analysis = bool(state.get("force_deep_analysis") or state.get("answer_level") == "industry_deep")
+    if not force_deep_analysis and not should_use_evidence_search(state["user_message"]):
         return {
             **state,
             "evidence_summary": {
@@ -1053,7 +1188,7 @@ def _build_lightweight_opportunity_analysis(
         suggested_entry_points=[
             f"围绕 {subject} 找一个最清晰的目标用户群",
             "先做诊断、建议或工作流辅助，而不是直接做完整平台",
-            "用 10-20 个真实用户访谈验证痛点和付费意愿",
+            "按项目类型选择验证证据，而不是固定套一种用户访谈动作",
         ],
         early_validation_signals=[
             "用户愿意提供真实案例或数据让你分析",
@@ -1173,7 +1308,8 @@ def _write_dynamic_markdown(
 def _uses_fixed_report_template(markdown: str) -> bool:
     normalized = markdown.strip()
     hits = sum(1 for marker in FIXED_REPORT_TEMPLATE_MARKERS if marker in normalized)
-    return hits >= 2 or normalized.startswith("# 初步判断")
+    internal_hits = sum(1 for marker in INTERNAL_METHOD_TITLE_MARKERS if marker in normalized)
+    return hits >= 2 or internal_hits >= 2 or normalized.startswith("# 初步判断")
 
 
 def _render_fallback_dynamic_answer(answer: IndustryExpertAnswer, strategy: IndustryAnswerStrategy) -> str:
@@ -1208,7 +1344,7 @@ def _render_fallback_dynamic_answer(answer: IndustryExpertAnswer, strategy: Indu
         return (
             f"如果要做 {answer.industry}，我建议先从一个窄场景切入：{answer.suggested_entry_point}\n\n"
             f"选择逻辑是：早期不要证明整个市场都成立，而是先找到一个需求强、决策快、结果容易验证的小人群。\n\n"
-            f"第一步可以这样拆：\n{entry_points or '先访谈 10 个目标用户，确认他们现在如何解决这个问题。'}\n\n"
+            f"第一步可以这样拆：\n{entry_points or '先选出最脆弱的假设，再用交易数据、成本模型、现场测试或采购链路证据去验证。'}\n\n"
             f"我的判断：{answer.final_suggestion}\n\n"
             f"{answer.disclaimer}"
         )
@@ -1227,9 +1363,9 @@ def _render_fallback_dynamic_answer(answer: IndustryExpertAnswer, strategy: Indu
             f"如果是在比较方向，我会先看三件事：谁的付费方更清楚、谁的早期交付更轻、谁更容易拿到第一批真实用户。\n\n"
             f"结合当前问题，我的倾向是：{answer.one_sentence}\n\n"
             f"选择时可以用这三个问题筛：\n"
-            f"1. 哪个方向 2 周内能找到 10 个真实访谈对象？\n"
-            f"2. 哪个方向更容易做出一个可收费的小闭环？\n"
-            f"3. 哪个方向更符合你团队已有资源？\n\n"
+            f"1. 哪个方向的付费方和预算来源更清楚？\n"
+            f"2. 哪个方向更容易拿到能反证核心假设的硬证据？\n"
+            f"3. 哪个方向更符合你团队已有资源和交付能力？\n\n"
             f"{answer.final_suggestion}\n\n"
             f"{answer.disclaimer}"
         )
@@ -1274,16 +1410,14 @@ def _render_investor_brief_fallback(
         f"我的判断是：{answer.one_sentence}\n\n"
         f"这个问题不能只看赛道热不热，要先看客户到底买不买、这笔账能不能算清楚、以及现在是不是一个合适的 GTM 节点。"
         f"{reasons}\n\n"
-        f"**能站住的地方**\n\n"
-        f"{opportunities or '当前信息还不够，但如果目标客户有明确预算、现有方案明显低效，并且能在小场景里快速形成付费闭环，这个方向才值得继续看。'}\n\n"
-        f"**不成立的地方**\n\n"
-        f"{risks or '如果用户只是觉得有帮助但不愿意付费，或者只能靠人工重交付堆结果，这个方向就容易停在 Time for Money，沉淀不出 Asset for Money。'}\n\n"
+        f"正向看，{opportunities or '当前信息还不够，但如果目标客户有明确预算、现有方案明显低效，并且能形成可验证的交易闭环，这个方向才值得继续看。'}\n\n"
+        f"反过来看，{risks or '如果用户只是觉得有帮助但不愿意付费，或者只能靠人工重交付堆结果，这个方向就容易停在 Time for Money，沉淀不出 Asset for Money。'}\n\n"
         f"我会把关键假设压到一个问题上：有没有一类客户愿意为了更好的判断、节省时间或降低损失而真实付费。"
         f"如果拿不到这个证据，后面讲产品、模型和平台都会有点早。再往后看，它还要能从 Time for Money 走向 Asset for Money，"
         f"也就是沉淀方法、数据、案例、渠道或客户关系，而不是一直靠人工时间交付。\n\n"
         f"团队匹配上，{answer.suitable_team or '更适合既懂客户场景、又能快速做交付验证的团队；只会调用模型但没有行业判断和获客能力，容易做成泛工具。'}\n\n"
-        f"**验证路径**\n\n"
-        f"{questions or '先找 10-20 个真实目标客户做访谈和小额付费测试，看他们是否愿意为一次明确结果买单，而不是只愿意免费试用。'}\n\n"
+        f"下一步验证不该套一个固定动作。\n\n"
+        f"{questions or '先找这个项目最脆弱的假设，再选择对应证据：AI 工具看替代千问、豆包后的工作流嵌入，硬件看成本、可靠性和售后，消费生意看单店模型、毛利和复购。'}\n\n"
         f"所以我的动作建议是：{answer.final_suggestion or '先小额验证，不要重投入。两到四周内拿不到付费、复购或强需求证据，就先暂停产品化。'}\n\n"
         f"{answer.disclaimer}"
     )
@@ -1415,6 +1549,9 @@ def run_industry_expert_graph(
     user_message: str,
     conversation_id: str | None = None,
     subject_hint: str | None = None,
+    answer_level: str | None = None,
+    answer_mode: str | None = None,
+    force_deep_analysis: bool = False,
 ) -> AgentState:
     graph = build_industry_expert_graph()
     initial_state: AgentState = {
@@ -1422,6 +1559,9 @@ def run_industry_expert_graph(
         "conversation_id": conversation_id,
         "user_message": user_message,
         "subject_hint": subject_hint,
+        "answer_level": answer_level,
+        "answer_mode": answer_mode,
+        "force_deep_analysis": force_deep_analysis,
         "errors": [],
     }
     thread_id = _industry_thread_id(user_id=user_id, conversation_id=conversation_id, user_message=user_message)

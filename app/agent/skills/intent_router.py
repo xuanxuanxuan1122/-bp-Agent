@@ -17,12 +17,37 @@ UPLOAD_WORDS = [
 ]
 BP_FOLLOW_WORDS = [
     "\u7b2c\u4e00\u9875",
+    "\u9996\u9875",
+    "\u8fd9\u4e00\u9875",
     "\u5546\u4e1a\u6a21\u5f0f",
     "\u6700\u5927\u95ee\u9898",
     "\u6295\u8d44\u4eba",
     "\u600e\u4e48\u6539",
+    "\u91cd\u5199",
+    "\u4fee\u6539",
     "\u878d\u8d44",
+    "\u5e02\u573a\u89c4\u6a21",
+    "\u5ba2\u6237",
+    "\u75db\u70b9",
+    "\u7ade\u4e89",
+    "\u58c1\u5792",
     "\u8fd9\u4efd",
+]
+BP_FULL_ANALYSIS_WORDS = [
+    "\u5b8c\u6574\u8bca\u65ad",
+    "\u5b8c\u6574\u5206\u6790",
+    "\u5168\u9762\u5206\u6790",
+    "\u5206\u6790\u62a5\u544a",
+    "\u6309\u6295\u8d44\u4eba\u89c6\u89d2\u5206\u6790",
+    "\u6709\u54ea\u4e9b\u4e0d\u8db3",
+]
+BP_REVISION_WORDS = [
+    "\u600e\u4e48\u6539",
+    "\u91cd\u5199",
+    "\u6539\u5199",
+    "\u4f18\u5316\u8868\u8fbe",
+    "\u8fd9\u4e00\u9875\u600e\u4e48\u5199",
+    "\u7b2c\u4e00\u9875\u600e\u4e48\u5199",
 ]
 INDUSTRY_ANALYSIS_WORDS = [
     "\u884c\u4e1a",
@@ -111,6 +136,39 @@ def classify_question_boundary(user_message: str, *, has_project: bool = False) 
             need_project_context=False,
             next_action="reply_boundary_hint",
         )
+    if has_project and any(word in text for word in BP_FULL_ANALYSIS_WORDS):
+        return IntentDecision(
+            intent="bp_full_diagnosis",
+            confidence=0.92,
+            extracted_subject="\u5f53\u524d BP",
+            is_industry_analysis=False,
+            boundary_reason="\u7528\u6237\u8981\u6c42\u5bf9\u5df2\u7ed1\u5b9a BP \u8fdb\u884c\u5b8c\u6574\u8bca\u65ad",
+            need_file=False,
+            need_project_context=True,
+            next_action="run_bp_full_diagnosis",
+        )
+    if has_project and any(word in text for word in BP_REVISION_WORDS):
+        return IntentDecision(
+            intent="bp_revision_request",
+            confidence=0.9,
+            extracted_subject="\u5f53\u524d BP",
+            is_industry_analysis=False,
+            boundary_reason="\u7528\u6237\u8981\u6c42\u56f4\u7ed5 BP \u505a\u4fee\u6539\u5efa\u8bae\u6216\u91cd\u5199",
+            need_file=False,
+            need_project_context=True,
+            next_action="run_bp_targeted_answer",
+        )
+    if has_project and any(word in text for word in BP_FOLLOW_WORDS):
+        return IntentDecision(
+            intent="bp_targeted_question",
+            confidence=0.9,
+            extracted_subject="\u5f53\u524d\u9879\u76ee",
+            is_industry_analysis=False,
+            boundary_reason="\u7528\u6237\u5728\u8ffd\u95ee\u5df2\u7ed1\u5b9a\u7684 BP \u9879\u76ee",
+            need_file=False,
+            need_project_context=True,
+            next_action="run_bp_targeted_answer",
+        )
     if any(word in text for word in UPLOAD_WORDS):
         return IntentDecision(
             intent="bp_upload_intent",
@@ -121,17 +179,6 @@ def classify_question_boundary(user_message: str, *, has_project: bool = False) 
             need_file=True,
             need_project_context=False,
             next_action="ask_upload_file",
-        )
-    if has_project and any(word in text for word in BP_FOLLOW_WORDS):
-        return IntentDecision(
-            intent="bp_follow_up",
-            confidence=0.9,
-            extracted_subject="\u5f53\u524d\u9879\u76ee",
-            is_industry_analysis=False,
-            boundary_reason="\u7528\u6237\u5728\u8ffd\u95ee\u5df2\u7ed1\u5b9a\u7684 BP \u9879\u76ee",
-            need_file=False,
-            need_project_context=True,
-            next_action="run_bp_follow_up",
         )
     if any(word in text for word in NON_INDUSTRY_WORDS):
         return IntentDecision(

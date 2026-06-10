@@ -120,6 +120,7 @@ def route_chat_node(state: AgentState) -> AgentState:
         decision = route_chat_message(
             user_message=state["user_message"],
             recent_messages=state.get("chat_messages", []),
+            conversation_context=state.get("conversation_context"),
             db=db,
             user_id=state["user_id"],
             conversation_id=state["conversation_id"],
@@ -128,6 +129,7 @@ def route_chat_node(state: AgentState) -> AgentState:
         **state,
         "router_decision": decision.model_dump(),
         "answer_mode": decision.answer_mode,
+        "answer_level": decision.answer_level,
         "boundary_reason": decision.reason if decision.route == "boundary_response" else None,
     }
 
@@ -184,6 +186,9 @@ def industry_expert_node(state: AgentState) -> AgentState:
             conversation_id=state["conversation_id"],
             user_message=state["user_message"],
             subject_hint=subject,
+            answer_level=decision.answer_level,
+            answer_mode=decision.answer_mode,
+            force_deep_analysis=decision.answer_level == "industry_deep",
         )
     except Exception as exc:
         content = (
@@ -211,10 +216,18 @@ def industry_expert_node(state: AgentState) -> AgentState:
             },
         }
     expert_result = expert_state.get("result") or {}
+    content = _append_deep_analysis_cta_if_needed(
+        expert_state.get("assistant_content") or "",
+        decision,
+    )
+    markdown = _append_deep_analysis_cta_if_needed(
+        expert_state.get("markdown") or content,
+        decision,
+    )
     return {
         **state,
-        "assistant_content": expert_state.get("assistant_content") or "",
-        "markdown": expert_state.get("markdown"),
+        "assistant_content": content,
+        "markdown": markdown,
         "industry_judgment_id": expert_state.get("industry_judgment_id"),
         "industry_judgment": expert_state.get("industry_judgment"),
         "qa_result": expert_state.get("qa_result"),
@@ -230,6 +243,8 @@ def industry_expert_node(state: AgentState) -> AgentState:
             "judgment": expert_state.get("industry_judgment"),
             "expert": expert_result.get("expert"),
             "_qa": expert_state.get("qa_result"),
+            "answer_level": decision.answer_level,
+            "should_suggest_deep_analysis": decision.should_suggest_deep_analysis,
         },
     }
 
@@ -312,6 +327,24 @@ def _is_contextual_subject(subject: str) -> bool:
         return True
     contextual_markers = ("这个", "这个机器", "这个方向", "这个项目", "这台", "那我", "我这个")
     return any(marker in stripped for marker in contextual_markers)
+
+
+DEEP_ANALYSIS_CTA = (
+    "\n\n---\n"
+    "如果你准备认真推进，可以继续做一版深度分析。"
+    "我会补公开资料、竞品/替代方案、政策或市场信号，再把结论落到首批客户、交易方式和验证路径上。"
+    "你可以直接回复：继续做深度分析。"
+)
+
+
+def _append_deep_analysis_cta_if_needed(content: str, decision: ChatRouteDecision) -> str:
+    if not content or not decision.should_suggest_deep_analysis:
+        return content
+    if decision.answer_level != "industry_brief":
+        return content
+    if "继续做深度分析" in content:
+        return content
+    return f"{content.rstrip()}{DEEP_ANALYSIS_CTA}"
 
 
 def _update_conversation_context_from_chat_state(db, state: AgentState) -> None:

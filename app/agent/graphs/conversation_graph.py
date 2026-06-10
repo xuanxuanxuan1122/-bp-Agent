@@ -9,13 +9,15 @@ from sqlalchemy import desc
 
 from app.agent.checkpoint import get_langgraph_checkpointer
 from app.agent.context import ChatContextBuilder, ConversationMemory
-from app.agent.skills.bp_follow_up import answer_bp_follow_up
+from app.agent.skills.bp_context_retriever import retrieve_bp_context
+from app.agent.skills.bp_question_analyzer import analyze_bp_question
+from app.agent.skills.bp_targeted_answer import answer_bp_targeted_question
 from app.agent.skills.intent_router import heuristic_intent, route_intent
 from app.agent.state import AgentState
-from app.agent.tools import ProjectContextTools
 from app.agent.prompt_loader import load_prompt
 from app.llm.llm_gateway import LLMGateway
 from app.observability import get_tracer
+from app.services.bp_analysis_service import BPAnalysisService
 from app.services.conversation_context_service import ConversationContextService
 from app.services.industry_judgment_service import IndustryJudgmentService
 from app.services.user_profile_service import UserProfileService
@@ -24,8 +26,8 @@ from app.storage.models import BPAnalysis, Conversation, ConversationContext, Fi
 
 
 UPLOAD_HINT = (
-    "\u53ef\u4ee5\uff0c\u628a BP \u6587\u4ef6\u4e0a\u4f20\u5230\u6587\u4ef6\u63a5\u53e3\u5373\u53ef\u3002"
-    "\u7b2c\u4e00\u7248\u652f\u6301 PDF\u3001PPTX \u548c DOCX\u3002"
+    "可以，把 BP 文件上传到当前会话即可。第一版支持 PDF、PPTX 和 DOCX。"
+    "上传后我会先识别项目画像，再支持你围绕这份 BP 继续追问。"
 )
 MISSING_PROJECT_MESSAGE = (
     "\u5f53\u524d\u4f1a\u8bdd\u8fd8\u6ca1\u6709\u7ed1\u5b9a\u53ef\u8ffd\u95ee\u7684\u9879\u76ee\u3002"
@@ -91,6 +93,7 @@ def load_context(state: AgentState) -> AgentState:
         project = db.get(Project, conversation.current_project_id) if conversation.current_project_id else None
         if project and project.user_id != state["user_id"]:
             project = None
+        latest = None
         latest_analysis = None
         parsed_pages: list[dict] = []
         if project:
@@ -118,6 +121,7 @@ def load_context(state: AgentState) -> AgentState:
             "current_file_id": conversation.current_file_id,
             "project_profile": project.profile if project else None,
             "latest_analysis": latest_analysis,
+            "latest_analysis_model": latest,
             "parsed_pages": parsed_pages,
             "user_profile": _profile_payload(user_profile),
             "conversation_context": _conversation_context_payload(conversation_context),
@@ -176,27 +180,98 @@ def upload_hint_node(state: AgentState) -> AgentState:
     return {**state, "assistant_content": UPLOAD_HINT, "result": {"type": "upload_instruction"}}
 
 
-def bp_follow_up_node(state: AgentState) -> AgentState:
+def bp_targeted_answer_node(state: AgentState) -> AgentState:
     project_id = state.get("current_project_id")
     file_id = state.get("current_file_id")
     if not project_id:
         return {**state, "assistant_content": MISSING_PROJECT_MESSAGE, "result": {"type": "missing_project"}}
 
+    question = analyze_bp_question(state["user_message"])
+    parsed_pages = state.get("parsed_pages") or []
+    matched_pages = retrieve_bp_context(state["user_message"], parsed_pages, question=question)
+    if not matched_pages:
+        matched_pages = retrieve_bp_context("", parsed_pages, max_pages=3)
+
     with SessionLocal() as db:
-        tools = ProjectContextTools(db, user_id=state["user_id"])
-        profile = tools.read_project_profile(project_id)
-        latest_analysis = tools.read_latest_bp_analysis(project_id)
-        parsed_pages = tools.read_parsed_bp(file_id) if file_id else []
-        answer = answer_bp_follow_up(
+        answer = answer_bp_targeted_question(
             state["user_message"],
-            project_profile=profile,
-            latest_analysis=latest_analysis,
-            parsed_pages=parsed_pages,
+            question=question,
+            project_profile=state.get("project_profile"),
+            latest_analysis=state.get("latest_analysis"),
+            matched_pages=matched_pages,
             db=db,
             user_id=state["user_id"],
             conversation_id=state["conversation_id"],
+            gateway=LLMGateway(),
         )
-    return {**state, "assistant_content": answer, "result": {"type": "bp_follow_up", "project_id": project_id}}
+    return {
+        **state,
+        "assistant_content": answer,
+        "result": {
+            "type": "bp_targeted_answer",
+            "project_id": project_id,
+            "file_id": file_id,
+            "question": question.model_dump(),
+            "matched_pages": [page.model_dump() for page in matched_pages],
+        },
+    }
+
+
+def bp_full_diagnosis_node(state: AgentState) -> AgentState:
+    project_id = state.get("current_project_id")
+    if not project_id:
+        return {**state, "assistant_content": MISSING_PROJECT_MESSAGE, "result": {"type": "missing_project"}}
+
+    latest = state.get("latest_analysis_model")
+    if latest is not None and getattr(latest, "status", None) == "success":
+        markdown = getattr(latest, "analysis_markdown", None) or "当前已有 BP 诊断结果，可以继续围绕具体页或模块追问。"
+        return {
+            **state,
+            "assistant_content": markdown,
+            "result": {
+                "type": "bp_full_diagnosis",
+                "analysis_id": latest.id,
+                "status": latest.status,
+                "reused": True,
+            },
+        }
+
+    with SessionLocal() as db:
+        service = BPAnalysisService()
+        existing = service.latest_for_project(db, project_id=project_id, user_id=state["user_id"])
+        if existing and existing.status == "success":
+            content = existing.analysis_markdown or "当前已有 BP 诊断结果，可以继续围绕具体页或模块追问。"
+            return {
+                **state,
+                "assistant_content": content,
+                "result": {
+                    "type": "bp_full_diagnosis",
+                    "analysis_id": existing.id,
+                    "status": existing.status,
+                    "reused": True,
+                },
+            }
+        analysis = service.start_analysis(db, project_id=project_id, user_id=state["user_id"])
+        task_id = service.enqueue_analysis(db, analysis_id=analysis.id)
+        db.refresh(analysis)
+
+    content = (
+        "我已开始对当前 BP 做完整诊断。"
+        f"\n\n分析 ID：{analysis.id}"
+        f"\n任务状态：{analysis.status}"
+        "\n\n你可以稍后查询诊断结果，也可以先继续问我某一页、商业模式、市场逻辑或投资人会质疑哪里。"
+    )
+    return {
+        **state,
+        "assistant_content": content,
+        "result": {
+            "type": "bp_full_diagnosis",
+            "analysis_id": analysis.id,
+            "status": analysis.status,
+            "task_id": task_id,
+            "reused": False,
+        },
+    }
 
 
 def normal_chat_node(state: AgentState) -> AgentState:
@@ -308,15 +383,21 @@ def _conversation_thread_id(user_id: str, conversation_id: str) -> str:
     return f"conversation:{user_id}:{conversation_id}"
 
 
-def route_after_intent(state: AgentState) -> Literal["industry_judge", "upload_hint", "bp_follow_up", "normal_chat"]:
+def route_after_intent(
+    state: AgentState,
+) -> Literal["industry_judge", "upload_hint", "bp_targeted_answer", "bp_full_diagnosis", "normal_chat"]:
     return state.get("route", "industry_judge")  # type: ignore[return-value]
 
 
 def _route_from_intent(intent: str) -> str:
     if intent == "bp_upload_intent":
         return "upload_hint"
+    if intent in {"bp_targeted_question", "bp_revision_request"}:
+        return "bp_targeted_answer"
+    if intent == "bp_full_diagnosis":
+        return "bp_full_diagnosis"
     if intent == "bp_follow_up":
-        return "bp_follow_up"
+        return "bp_targeted_answer"
     if intent in {"industry_judgment", "project_idea_judgment"}:
         return "industry_judge"
     return "normal_chat"
@@ -374,7 +455,8 @@ def build_conversation_graph():
     builder.add_node("intent_router", intent_router_node)
     builder.add_node("industry_judge", industry_judge_node)
     builder.add_node("upload_hint", upload_hint_node)
-    builder.add_node("bp_follow_up", bp_follow_up_node)
+    builder.add_node("bp_targeted_answer", bp_targeted_answer_node)
+    builder.add_node("bp_full_diagnosis", bp_full_diagnosis_node)
     builder.add_node("normal_chat", normal_chat_node)
     builder.add_node("save_messages", save_messages_node)
 
@@ -386,11 +468,12 @@ def build_conversation_graph():
         {
             "industry_judge": "industry_judge",
             "upload_hint": "upload_hint",
-            "bp_follow_up": "bp_follow_up",
+            "bp_targeted_answer": "bp_targeted_answer",
+            "bp_full_diagnosis": "bp_full_diagnosis",
             "normal_chat": "normal_chat",
         },
     )
-    for node in ["industry_judge", "upload_hint", "bp_follow_up", "normal_chat"]:
+    for node in ["industry_judge", "upload_hint", "bp_targeted_answer", "bp_full_diagnosis", "normal_chat"]:
         builder.add_edge(node, "save_messages")
     builder.add_edge("save_messages", END)
     return builder.compile(checkpointer=get_langgraph_checkpointer())

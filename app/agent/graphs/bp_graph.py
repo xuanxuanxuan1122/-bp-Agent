@@ -40,6 +40,7 @@ def load_analysis_context(state: AgentState) -> AgentState:
             "current_file_id": file_asset.id,
             "project_profile": project.profile,
             "parsed_pages": file_asset.parsed_json.get("pages", []) if file_asset.parsed_json else [],
+            "markdown_context": _usable_markdown(file_asset.parsed_json),
         }
 
 
@@ -67,6 +68,7 @@ def project_extract_node(state: AgentState) -> AgentState:
             db=db,
             user_id=state["user_id"],
             conversation_id=file_asset.conversation_id,
+            markdown_context=_usable_markdown(file_asset.parsed_json),
         )
         project = db.get(Project, state["current_project_id"])
         if project is None or project.user_id != state["user_id"]:
@@ -88,6 +90,7 @@ def analyze_bp_node(state: AgentState) -> AgentState:
             db=db,
             user_id=state["user_id"],
             conversation_id=state.get("conversation_id") or None,
+            markdown_context=state.get("markdown_context"),
         )
     return {**state, "analysis_json": parsed.model_dump()}
 
@@ -230,3 +233,9 @@ def mark_analysis_failed(analysis_id: str, error: str) -> None:
             if conversation and conversation.user_id == analysis.user_id:
                 conversation.status = "project_profile_ready"
         db.commit()
+
+
+def _usable_markdown(parsed_json: dict | None) -> str | None:
+    if not parsed_json or parsed_json.get("markdown_parse_status") != "success":
+        return None
+    return parsed_json.get("full_markdown") or None

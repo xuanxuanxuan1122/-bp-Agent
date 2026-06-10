@@ -60,6 +60,7 @@ def render_bp_analysis(data: BPAnalysis, profile: ProjectProfile | None = None) 
     )
     questions = "\n".join(f"{index + 1}. {item}" for index, item in enumerate(data.founder_questions))
     actions = "\n".join(f"{index + 1}. {item}" for index, item in enumerate(data.next_actions))
+    feasibility = _render_project_feasibility(data)
 
     return f"""# BP 初步分析报告
 
@@ -68,6 +69,8 @@ def render_bp_analysis(data: BPAnalysis, profile: ProjectProfile | None = None) 
 总分：{data.overall_score}/5
 
 {data.overall_judgment}
+
+{feasibility}
 
 ## 4. BP 评分
 | 维度 | 分数 | 主要问题 |
@@ -89,3 +92,31 @@ def render_bp_analysis(data: BPAnalysis, profile: ProjectProfile | None = None) 
 ## 9. 免责声明
 以上为基于当前 BP 内容的初步分析，不构成投资建议或融资承诺。
 """
+def _render_project_feasibility(data: BPAnalysis) -> str:
+    feasibility = data.project_feasibility
+    uncertainties = "\n".join(f"- {item}" for item in feasibility.primary_uncertainties)
+    tests = "\n\n".join(
+        f"### {index + 1}. {item.hypothesis or '关键假设'}\n\n"
+        f"- 反证信号：{item.disconfirming_signal or '暂未明确'}\n"
+        f"- 验证方法：{item.validation_method or '暂未明确'}\n"
+        f"- 所需证据：{item.evidence_required or '暂未明确'}"
+        for index, item in enumerate(feasibility.disconfirmation_tests)
+    )
+    missing = "\n".join(f"- {item}" for item in feasibility.missing_evidence)
+    return f"""## 项目可行性初筛
+
+- 项目类型：{feasibility.project_type}
+- 证据等级：{feasibility.evidence_level}
+- 可行性判断：{feasibility.feasibility_level}
+- 一句话判断：{feasibility.one_sentence_judgment or data.overall_judgment}
+- 核心命题：{feasibility.core_thesis or '当前 BP 尚未充分证明。'}
+- 关键假设：{feasibility.key_assumption or '当前 BP 尚未充分证明。'}
+
+### 主要不确定性
+{uncertainties or '- 当前 BP 未提供足够信息。'}
+
+### 动态反证与验证方法
+{tests or '暂未生成动态反证策略。'}
+
+### 当前缺失证据
+{missing or '- 暂未明确。'}"""

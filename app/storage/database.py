@@ -55,6 +55,13 @@ def _ensure_sqlite_compatibility() -> None:
                     "ON conversation_contexts (user_id, conversation_id)"
                 )
             )
+        if "converted_files" in table_names:
+            connection.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_converted_files_user_source "
+                    "ON converted_files (user_id, source_file_id)"
+                )
+            )
     if "conversations" in table_names:
         conversation_columns = {column["name"] for column in inspector.get_columns("conversations")}
         if "is_temporary" not in conversation_columns:

@@ -16,3 +16,23 @@ def join_page_texts(pages: Iterable[dict], max_chars: int = 24000) -> str:
         section = page.get("possible_section") or "unknown"
         chunks.append(f"[第 {page_number} 页 / {section}]\n{text}")
     return compact_text("\n\n".join(chunks), max_chars=max_chars)
+
+
+def join_bp_analysis_context(
+    pages: Iterable[dict],
+    *,
+    markdown_context: str | None = None,
+    max_chars: int = 30000,
+) -> str:
+    page_context = join_page_texts(pages, max_chars=max_chars)
+    markdown = (markdown_context or "").strip()
+    if not markdown:
+        return page_context
+    combined = (
+        f"{page_context}\n\n"
+        "以下 Markdown 内容由文档转换器抽取，仅用于辅助理解结构；页码引用仍以按页文本为准：\n"
+        "<BP_MARKDOWN>\n"
+        f"{markdown}\n"
+        "</BP_MARKDOWN>"
+    )
+    return compact_text(combined, max_chars=max_chars)
