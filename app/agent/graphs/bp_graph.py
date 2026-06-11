@@ -6,7 +6,7 @@ from functools import lru_cache
 from langgraph.graph import END, START, StateGraph
 
 from app.agent.checkpoint import get_langgraph_checkpointer
-from app.agent.skills.bp_analyzer import analyze_bp
+from app.agent.skills.bp_analyzer import analyze_bp, normalize_bp_analysis_payload
 from app.agent.skills.bp_project_extractor import extract_project_profile
 from app.agent.skills.qa_checker import check_output_quality, rewrite_structured_output
 from app.agent.state import AgentState
@@ -125,7 +125,11 @@ def qa_checker_node(state: AgentState) -> AgentState:
                     user_id=state["user_id"],
                     conversation_id=state.get("conversation_id") or None,
                 )
-                rewritten_model = BPAnalysis.model_validate(rewritten)
+                rewritten_model = normalize_bp_analysis_payload(
+                    rewritten,
+                    profile=ProjectProfile.model_validate(state.get("project_profile") or {}),
+                    context_text=state.get("markdown_context") or "",
+                )
                 second_qa = check_output_quality(
                     task_name="bp_analyzer",
                     source_context=source_context,
@@ -150,14 +154,15 @@ def qa_checker_node(state: AgentState) -> AgentState:
 
 
 def render_report_node(state: AgentState) -> AgentState:
-    from app.schemas.bp_analysis_schema import BPAnalysis
-
     raw = dict(state.get("analysis_json") or {})
-    raw.pop("_qa", None)
-    parsed = BPAnalysis.model_validate(raw)
+    qa = raw.pop("_qa", None)
     profile = ProjectProfile.model_validate(state.get("project_profile") or {})
-    markdown = render_bp_analysis(parsed, profile)
-    return {**state, "markdown": markdown}
+    parsed = normalize_bp_analysis_payload(raw, profile=profile, context_text=state.get("markdown_context") or "")
+    markdown = render_bp_analysis(parsed, profile, qa_result=qa)
+    normalized_json = parsed.model_dump()
+    if qa is not None:
+        normalized_json["_qa"] = qa
+    return {**state, "analysis_json": normalized_json, "markdown": markdown}
 
 
 def save_analysis_node(state: AgentState) -> AgentState:

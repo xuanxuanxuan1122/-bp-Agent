@@ -1,5 +1,6 @@
 from fastapi import UploadFile
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.schemas.bp_diagnosis_test_schema import BPDiagnosisTestStartResponse, BPDiagnosisTestStatusResponse
 from app.services.bp_analysis_service import BPAnalysisService
@@ -18,6 +19,18 @@ class BPDiagnosisTestService:
         user_id: str,
     ) -> BPDiagnosisTestStartResponse:
         file_asset = await FileService().save_upload(db, upload=upload, user_id=user_id, conversation_id=None)
+        return await run_in_threadpool(self._start_after_upload, db, file_asset.id, user_id)
+
+    def _start_after_upload(
+        self,
+        db: Session,
+        file_id: str,
+        user_id: str,
+    ) -> BPDiagnosisTestStartResponse:
+        file_asset = db.get(FileAsset, file_id)
+        if file_asset is None or file_asset.user_id != user_id:
+            raise ValueError("BP file not found.")
+
         parsed_file = FileParseService().parse_file(db, file_id=file_asset.id, user_id=user_id)
         if parsed_file.parse_status != "success":
             raise ValueError(parsed_file.error_message or "BP 文件解析失败，请换一个文件重试。")

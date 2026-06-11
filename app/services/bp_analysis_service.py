@@ -1,7 +1,8 @@
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
+from threading import Thread
 
-from app.agent.graphs.bp_graph import run_bp_analysis_graph
+from app.agent.graphs.bp_graph import mark_analysis_failed, run_bp_analysis_graph
 from app.core.config import get_settings
 from app.storage.models import BPAnalysis as BPAnalysisModel
 from app.storage.models import Conversation, Project
@@ -38,12 +39,7 @@ class BPAnalysisService:
             if not settings.celery_fallback_to_sync:
                 self._mark_failed(db, analysis_id=analysis_id, error=f"Failed to enqueue analysis task: {exc}")
                 raise
-            try:
-                run_bp_analysis_graph(analysis_id)
-            except Exception as graph_exc:
-                self._mark_failed(db, analysis_id=analysis_id, error=str(graph_exc))
-                raise
-            task_id = "local-sync"
+            task_id = self._start_local_analysis_thread(analysis_id)
 
         analysis = db.get(BPAnalysisModel, analysis_id)
         if analysis:
@@ -76,6 +72,24 @@ class BPAnalysisService:
         db.commit()
         db.refresh(analysis)
 
+    def _start_local_analysis_thread(self, analysis_id: str) -> str:
+        task_id = f"local-thread:{analysis_id}"
+        thread = Thread(
+            target=_run_local_analysis_thread,
+            args=(analysis_id,),
+            name=f"bp-analysis-{analysis_id[:8]}",
+            daemon=True,
+        )
+        thread.start()
+        return task_id
+
 
 def run_bp_analysis_task(analysis_id: str) -> None:
     run_bp_analysis_graph(analysis_id)
+
+
+def _run_local_analysis_thread(analysis_id: str) -> None:
+    try:
+        run_bp_analysis_graph(analysis_id)
+    except Exception as exc:
+        mark_analysis_failed(analysis_id, str(exc))

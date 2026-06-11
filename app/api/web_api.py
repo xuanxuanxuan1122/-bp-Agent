@@ -551,7 +551,7 @@ HTML_PAGE = """
 
       <section class="stack">
         <h2>接口入口</h2>
-        <a class="secondary nav-link" href="/bp-diagnosis">BP 诊断测试台</a>
+        <a class="secondary nav-link" href="/bp-diagnosis" target="_blank" rel="noopener noreferrer">BP 诊断测试台</a>
         <button class="secondary" onclick="window.open('/docs', '_blank')">打开 API 文档</button>
         <button class="secondary" onclick="window.open('/health', '_blank')">检查健康状态</button>
       </section>

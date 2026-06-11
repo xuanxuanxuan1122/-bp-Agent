@@ -40,6 +40,12 @@ def api_client():
 
 
 def test_bp_diagnosis_test_endpoint_uploads_bp_without_conversation(api_client, monkeypatch):
+    threadpool_calls = []
+
+    async def fake_run_in_threadpool(func, *args, **kwargs):
+        threadpool_calls.append(getattr(func, "__name__", "anonymous"))
+        return func(*args, **kwargs)
+
     def fake_parse_file(self, db, *, file_id, user_id):
         file_asset = db.get(FileAsset, file_id)
         file_asset.parse_status = "success"
@@ -92,6 +98,7 @@ def test_bp_diagnosis_test_endpoint_uploads_bp_without_conversation(api_client, 
     monkeypatch.setattr("app.services.bp_diagnosis_test_service.FileParseService.parse_file", fake_parse_file)
     monkeypatch.setattr("app.services.bp_diagnosis_test_service.ProjectService.extract_from_file", fake_extract_from_file)
     monkeypatch.setattr("app.services.bp_diagnosis_test_service.BPAnalysisService.enqueue_analysis", fake_enqueue_analysis)
+    monkeypatch.setattr("app.services.bp_diagnosis_test_service.run_in_threadpool", fake_run_in_threadpool)
 
     response = api_client.post(
         "/api/bp-diagnosis/test",
@@ -108,6 +115,7 @@ def test_bp_diagnosis_test_endpoint_uploads_bp_without_conversation(api_client, 
     assert payload["task_id"] == "test-task"
     assert payload["profile"]["project_name"] == "Demo BP"
     assert payload["conversation_id"] is None
+    assert threadpool_calls == ["_start_after_upload"]
 
     with api_client.testing_session_local() as db:
         assert db.query(Conversation).count() == 0

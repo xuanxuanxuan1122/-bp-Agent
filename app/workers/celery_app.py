@@ -19,4 +19,7 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     task_always_eager=settings.celery_task_always_eager,
+    broker_connection_timeout=1,
+    broker_transport_options={"socket_connect_timeout": 1, "socket_timeout": 1},
+    result_backend_transport_options={"socket_connect_timeout": 1, "socket_timeout": 1},
 )

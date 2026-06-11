@@ -36,6 +36,19 @@ class Settings:
         self.deepseek_web_search_enabled: bool = os.getenv("DEEPSEEK_WEB_SEARCH_ENABLED", "true").lower() == "true"
         self.deepseek_web_search_max_uses: int = int(os.getenv("DEEPSEEK_WEB_SEARCH_MAX_USES", "3"))
         self.deepseek_timeout_seconds: float = float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", "25"))
+        self.qwen_vision_enabled: bool = os.getenv("QWEN_VISION_ENABLED", "true").lower() == "true"
+        self.qwen_api_key: str | None = os.getenv("QWEN_API_KEY") or os.getenv("DASHSCOPE_API_KEY")
+        self.qwen_vision_base_url: str = os.getenv(
+            "QWEN_VISION_BASE_URL",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        )
+        self.qwen_vision_flash_model: str = os.getenv("QWEN_VISION_FLASH_MODEL", "qwen3-vl-flash")
+        self.qwen_vision_plus_model: str = os.getenv("QWEN_VISION_PLUS_MODEL", "qwen3-vl-plus")
+        self.qwen_vision_ocr_model: str = os.getenv("QWEN_VISION_OCR_MODEL", self.qwen_vision_flash_model)
+        self.qwen_vision_max_pages: int = int(os.getenv("QWEN_VISION_MAX_PAGES", "12"))
+        self.qwen_vision_timeout_seconds: float = float(os.getenv("QWEN_VISION_TIMEOUT_SECONDS", "40"))
+        self.qwen_vision_image_dpi: int = int(os.getenv("QWEN_VISION_IMAGE_DPI", "160"))
+        self.qwen_vision_min_text_chars: int = int(os.getenv("QWEN_VISION_MIN_TEXT_CHARS", "160"))
         self.weifeng_expert_execution_mode: str = os.getenv("WEIFENG_EXPERT_EXECUTION_MODE", "auto").lower()
         self.prompt_dir: Path = Path(__file__).resolve().parents[1] / "prompts"
 

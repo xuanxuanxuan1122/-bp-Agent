@@ -15,7 +15,7 @@ def test_web_page_supports_test_users_and_new_conversations():
     assert 'data-user-id="test_user_b"' in html
     assert 'id="createBtn"' in html
     assert 'id="createTempBtn"' in html
-    assert 'href="/bp-diagnosis"' in html
+    assert 'href="/bp-diagnosis" target="_blank" rel="noopener noreferrer"' in html
     assert "BP 诊断测试台" in html
 
     script = client.get("/web-app.js")

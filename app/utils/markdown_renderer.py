@@ -1,4 +1,6 @@
-from app.schemas.bp_analysis_schema import BPAnalysis
+from typing import Any
+
+from app.schemas.bp_analysis_schema import BPAnalysis, DimensionScore, RevisionSuggestion, TopProblem
 from app.schemas.project_schema import ProjectProfile
 
 
@@ -23,16 +25,154 @@ def render_project_profile(profile: ProjectProfile) -> str:
 """
 
 
-def render_bp_analysis(data: BPAnalysis, profile: ProjectProfile | None = None) -> str:
-    project_block = ""
-    if profile:
-        customers = "、".join(profile.target_customers) or "未提及"
-        project_block = f"""## 1. 项目一句话总结
-{profile.one_liner}
+def render_bp_analysis(
+    data: BPAnalysis,
+    profile: ProjectProfile | None = None,
+    *,
+    qa_result: dict[str, Any] | None = None,
+) -> str:
+    return f"""# BP 诊断
 
-## 2. 系统识别到的项目信息
+{_render_report_basis_note(qa_result)}
+## 先看结论
+
+{_render_compact_conclusion(data, profile)}
+
+## 关键问题怎么改
+
+{_render_issue_cards(data)}
+
+## 建议修改顺序
+
+{_render_revision_order(data)}
+
+## 投资人最可能追问
+
+{_render_investor_questions(data)}
+
+{_render_project_snapshot(profile)}
+
+## 附：评分卡
+
+| 维度 | 分数 | 严重度 | 主要诊断 |
+|---|---:|---|---|
+{_render_score_rows(data)}
+
+{_render_missing_information(data)}
+
+## 免责声明
+
+以上为基于当前 BP 内容的初步诊断，不构成投资建议、融资承诺或确定性判断。"""
+
+
+def _render_report_basis_note(qa_result: dict[str, Any] | None) -> str:
+    if not qa_result or qa_result.get("pass", True):
+        return ""
+    return """## 报告说明
+
+本报告基于当前 BP 内容生成。如果 BP 中没有提供客户、财务、合同、试点、资质或融资条款等材料，相关判断会按“信息缺失”处理。
+"""
+
+
+def _render_compact_conclusion(data: BPAnalysis, profile: ProjectProfile | None) -> str:
+    project_name = profile.project_name if profile and profile.project_name else "这个项目"
+    return f"""- 项目：{project_name}
+- 当前判断：{data.one_sentence_judgment or data.overall_judgment}
+- 投递状态：{_readiness_label(data.send_readiness.status)}
+- 主要依据：{_positive_signal(data)}
+- 先补哪一块：{_next_decision_gate(data)}
+
+{data.investor_first_reaction or data.overall_judgment}"""
+
+
+def _render_issue_cards(data: BPAnalysis) -> str:
+    problems = _priority_problems(data)[:4]
+    if problems:
+        return "\n\n".join(_render_problem_card(data, problem) for problem in problems)
+    return _render_feasibility_fallback(data)
+
+
+def _render_problem_card(data: BPAnalysis, problem: TopProblem) -> str:
+    priority = _priority_from_severity(problem.severity)
+    pages = _format_pages(problem.source_pages)
+    related_dimension = _find_related_dimension(data, problem)
+    related_revision = _find_related_revision(data, problem)
+    rewrite = _specific_rewrite(problem, related_dimension, related_revision)
+    diagnosis = _dimension_diagnosis(related_dimension)
+    diagnosis_sentence = f"BP 现在呈现出来的是：{diagnosis}。" if diagnosis else ""
+
+    return (
+        f"### {priority} {problem.problem}\n\n"
+        f"{pages}。{diagnosis_sentence}这个问题会卡住判断，因为{problem.why_it_matters}"
+        f"具体改法：{rewrite}"
+    )
+
+
+def _render_feasibility_fallback(data: BPAnalysis) -> str:
+    feasibility = data.project_feasibility
+    if feasibility.disconfirmation_tests:
+        test = feasibility.disconfirmation_tests[0]
+        return (
+            f"### P0 {test.hypothesis or '关键假设还没被证明'}\n\n"
+            f"当前 BP 还没有把项目继续推进的核心假设讲透。"
+            f"需要重点验证：{test.validation_method or '补充真实业务证据'}。"
+            f"如果出现这个信号，就要谨慎：{test.disconfirming_signal or '关键证据长期无法补齐'}。"
+            f"应该补上的材料是：{test.evidence_required or '客户、产品、交易或财务证据'}。"
+        )
+    return "暂未识别到 P0/P1 级关键问题。建议先补齐客户、商业模式、进展证据和融资计划，再重新诊断。"
+
+
+def _specific_rewrite(
+    problem: TopProblem,
+    dimension: DimensionScore | None,
+    revision: RevisionSuggestion | None,
+) -> str:
+    candidates = [
+        problem.suggestion,
+        revision.suggested_revision if revision else "",
+        revision.example if revision else "",
+        dimension.suggestion if dimension else "",
+        dimension.example_revision if dimension else "",
+    ]
+    useful = _dedupe([item for item in candidates if item and item != "未提及"])
+    if not useful:
+        return "把这一页改成“结论 + 证据 + 下一步”的结构，先讲清楚投资人需要判断的事实，再放解释材料。"
+    return "；".join(useful[:3]) + "。"
+
+
+def _render_revision_order(data: BPAnalysis) -> str:
+    actions: list[str] = []
+    actions.extend(problem.suggestion for problem in _priority_problems(data)[:4] if problem.suggestion)
+    actions.extend(data.send_readiness.must_fix_before_send)
+    actions.extend(item.target for item in data.revision_roadmap if item.target)
+    actions.extend(data.project_feasibility.missing_evidence)
+    unique_actions = _dedupe(action for action in actions if action and action != "未提及")[:6]
+    if not unique_actions:
+        return "1. 先补齐客户、商业模式、进展证据和融资计划，再做第二轮 BP 修改。"
+    return "\n".join(f"{index}. {action}" for index, action in enumerate(unique_actions, start=1))
+
+
+def _render_investor_questions(data: BPAnalysis) -> str:
+    if not data.investor_questions:
+        fallback = _dedupe(data.founder_questions)[:4]
+        return "\n".join(f"- {item}" for item in fallback) or "暂未生成投资人追问。"
+    rows = []
+    for item in data.investor_questions[:4]:
+        prepare = f"准备方式：{item.how_to_prepare}" if item.how_to_prepare else "准备方式：补充对应证据。"
+        pages = _format_pages(item.related_pages)
+        rows.append(f"- {item.question}（{pages}，{prepare}）")
+    return "\n".join(rows)
+
+
+def _render_project_snapshot(profile: ProjectProfile | None) -> str:
+    if not profile:
+        return ""
+    customers = "、".join(profile.target_customers) or "未提及"
+    return f"""## 附：项目概览
+
 - 项目名称：{profile.project_name}
 - 所属行业：{profile.industry}
+- 一句话说明：{profile.one_liner}
 - 目标客户：{customers}
 - 核心产品：{profile.product_form}
 - 商业模式：{profile.business_model}
@@ -40,83 +180,147 @@ def render_bp_analysis(data: BPAnalysis, profile: ProjectProfile | None = None) 
 - 融资计划：{profile.financing_plan}
 """
 
-    score_rows = "\n".join(
-        f"| {item.dimension} | {item.score}/5 | {item.reason} |" for item in data.dimension_scores
-    )
-    problems = "\n\n".join(
-        f"### 问题 {index + 1}：{item.problem}\n\n"
-        f"严重程度：{item.severity}\n\n"
-        f"为什么这是问题：{item.why_it_matters}\n\n"
-        f"建议怎么改：{item.suggestion}\n\n"
-        f"来源页：{', '.join(str(page) for page in item.source_pages) or '未明确'}"
-        for index, item in enumerate(data.top_problems)
-    )
-    revisions = "\n\n".join(
-        f"### {item.page_or_section}\n\n"
-        f"当前问题：{item.current_problem}\n\n"
-        f"建议修改：{item.suggested_revision}\n\n"
-        f"示例：{item.example}"
-        for item in data.bp_revision_suggestions
-    )
-    questions = "\n".join(f"{index + 1}. {item}" for index, item in enumerate(data.founder_questions))
-    actions = "\n".join(f"{index + 1}. {item}" for index, item in enumerate(data.next_actions))
-    feasibility = _render_project_feasibility(data)
 
-    return f"""# BP 初步分析报告
+def _render_score_rows(data: BPAnalysis) -> str:
+    rows = []
+    for item in _scorecard_dimensions(data):
+        diagnosis = item.diagnosis or item.reason or item.why_it_matters or "未提及"
+        rows.append(f"| {item.dimension} | {_format_score(item.score)}/5 | {_severity_label(item.severity)} | {diagnosis} |")
+    return "\n".join(rows) or "| 暂未生成 | - | - | 暂未生成评分卡 |"
 
-{project_block}
-## 3. 总体判断
-总分：{data.overall_score}/5
 
-{data.overall_judgment}
+def _render_missing_information(data: BPAnalysis) -> str:
+    missing = _dedupe([*data.missing_information, *data.data_quality_issues])
+    if not missing:
+        return ""
+    rows = "\n".join(f"- {item}" for item in missing)
+    return f"""## 附：还缺哪些材料
 
-{feasibility}
-
-## 4. BP 评分
-| 维度 | 分数 | 主要问题 |
-|---|---:|---|
-{score_rows}
-
-## 5. 最大问题排序
-{problems or "暂未识别到主要问题。"}
-
-## 6. 每一部分的修改建议
-{revisions or "暂未生成修改建议。"}
-
-## 7. 创始人下一步要验证的问题
-{questions or "暂未生成验证问题。"}
-
-## 8. 修改优先级
-{actions or "暂未生成下一步行动。"}
-
-## 9. 免责声明
-以上为基于当前 BP 内容的初步分析，不构成投资建议或融资承诺。
+{rows}
 """
-def _render_project_feasibility(data: BPAnalysis) -> str:
-    feasibility = data.project_feasibility
-    uncertainties = "\n".join(f"- {item}" for item in feasibility.primary_uncertainties)
-    tests = "\n\n".join(
-        f"### {index + 1}. {item.hypothesis or '关键假设'}\n\n"
-        f"- 反证信号：{item.disconfirming_signal or '暂未明确'}\n"
-        f"- 验证方法：{item.validation_method or '暂未明确'}\n"
-        f"- 所需证据：{item.evidence_required or '暂未明确'}"
-        for index, item in enumerate(feasibility.disconfirmation_tests)
+
+
+def _find_related_dimension(data: BPAnalysis, problem: TopProblem) -> DimensionScore | None:
+    text = f"{problem.problem} {problem.why_it_matters} {problem.suggestion}"
+    scored = [
+        (sum(1 for token in _dimension_tokens(item.dimension) if token and token in text), item)
+        for item in data.dimension_scores
+    ]
+    scored = [item for item in scored if item[0] > 0]
+    if scored:
+        return sorted(scored, key=lambda item: item[0], reverse=True)[0][1]
+    high_dimensions = [item for item in data.dimension_scores if item.severity == "high"]
+    return high_dimensions[0] if high_dimensions else None
+
+
+def _find_related_revision(data: BPAnalysis, problem: TopProblem) -> RevisionSuggestion | None:
+    text = f"{problem.problem} {problem.suggestion}"
+    for item in data.bp_revision_suggestions:
+        haystack = f"{item.page_or_section} {item.current_problem} {item.suggested_revision}"
+        if any(token in haystack for token in _problem_tokens(text)):
+            return item
+    return data.bp_revision_suggestions[0] if data.bp_revision_suggestions else None
+
+
+def _dimension_tokens(value: str) -> list[str]:
+    return [part for part in value.replace("与", " ").replace("和", " ").replace("、", " ").split() if len(part) >= 2]
+
+
+def _problem_tokens(value: str) -> list[str]:
+    separators = ["与", "和", "、", "，", "。", "；", "：", "不", "没", "未"]
+    for separator in separators:
+        value = value.replace(separator, " ")
+    return [part for part in value.split() if len(part) >= 2]
+
+
+def _dimension_diagnosis(dimension: DimensionScore | None) -> str:
+    if not dimension:
+        return ""
+    return dimension.diagnosis or dimension.reason or ""
+
+
+def _positive_signal(data: BPAnalysis) -> str:
+    candidates = [
+        item
+        for item in data.dimension_scores
+        if item.score >= 3 and item.severity != "high" and (item.diagnosis or item.reason)
+    ]
+    if candidates:
+        best = sorted(candidates, key=lambda item: item.score, reverse=True)[0]
+        return best.diagnosis or best.reason
+    if data.project_feasibility.core_thesis:
+        return data.project_feasibility.core_thesis
+    return "当前 BP 已提供部分项目基础信息，但继续看的理由还需要用客户、交易或产品验证来支撑。"
+
+
+def _next_decision_gate(data: BPAnalysis) -> str:
+    if data.send_readiness.must_fix_before_send:
+        return data.send_readiness.must_fix_before_send[0]
+    if data.top_problems:
+        return data.top_problems[0].suggestion
+    if data.project_feasibility.disconfirmation_tests:
+        test = data.project_feasibility.disconfirmation_tests[0]
+        return test.evidence_required or test.validation_method or "补充关键假设验证证据"
+    return "先补齐客户、单位经济和融资里程碑，再判断是否继续推进。"
+
+
+def _priority_problems(data: BPAnalysis) -> list[TopProblem]:
+    return sorted(
+        data.top_problems,
+        key=lambda item: {"high": 0, "medium": 1, "low": 2}.get(item.severity, 1),
     )
-    missing = "\n".join(f"- {item}" for item in feasibility.missing_evidence)
-    return f"""## 项目可行性初筛
 
-- 项目类型：{feasibility.project_type}
-- 证据等级：{feasibility.evidence_level}
-- 可行性判断：{feasibility.feasibility_level}
-- 一句话判断：{feasibility.one_sentence_judgment or data.overall_judgment}
-- 核心命题：{feasibility.core_thesis or '当前 BP 尚未充分证明。'}
-- 关键假设：{feasibility.key_assumption or '当前 BP 尚未充分证明。'}
 
-### 主要不确定性
-{uncertainties or '- 当前 BP 未提供足够信息。'}
+def _scorecard_dimensions(data: BPAnalysis) -> list[DimensionScore]:
+    important = [
+        item
+        for item in data.dimension_scores
+        if item.severity == "high" or item.score <= 2.5
+    ]
+    if not important:
+        important = sorted(data.dimension_scores, key=lambda item: item.score)[:6]
+    return important[:6]
 
-### 动态反证与验证方法
-{tests or '暂未生成动态反证策略。'}
 
-### 当前缺失证据
-{missing or '- 暂未明确。'}"""
+def _dedupe(items) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        text = str(item).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+    return result
+
+
+def _readiness_label(status: str) -> str:
+    labels = {
+        "not_ready": "暂不建议投递",
+        "revise_before_send": "修改关键问题后再投",
+        "ready_for_soft_send": "可先发熟人或顾问试反馈",
+        "ready_for_investor_send": "可正式投递",
+    }
+    return labels.get(status, status or "未明确")
+
+
+def _severity_label(severity: str) -> str:
+    labels = {"high": "高", "medium": "中", "low": "低"}
+    return labels.get(severity, severity or "中")
+
+
+def _priority_from_severity(severity: str) -> str:
+    if severity == "high":
+        return "P0"
+    if severity == "low":
+        return "P2"
+    return "P1"
+
+
+def _format_pages(pages: list[int]) -> str:
+    return "、".join(f"第{page}页" for page in pages) if pages else "页码未明确"
+
+
+def _format_score(value: float) -> str:
+    rounded = round(float(value), 1)
+    return str(int(rounded)) if rounded.is_integer() else str(rounded)
